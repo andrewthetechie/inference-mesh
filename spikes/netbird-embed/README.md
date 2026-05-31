@@ -19,3 +19,4 @@ Throwaway Phase S gate spike per `docs/plans/path-to-mvp.md`.
 | Check | Platform | Result | Notes |
 |-------|----------|--------|-------|
 | cargo build links | Linux-x86_64 | PASS | Binary 4.2 MB; embedded `libnetbird_embed.so` ~51 MB |
+| cargo build links | macOS-arm64 | SKIP | Developer environment lacks macOS-arm64 host; reassign or defer to validate on real hardware |
