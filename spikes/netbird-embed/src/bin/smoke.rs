@@ -62,8 +62,9 @@ fn main() {
         let status = match client.status() {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("Failed to get status: {}", e);
-                std::process::exit(1);
+                eprintln!("status poll error (will retry): {}", e);
+                std::thread::sleep(interval);
+                continue;
             }
         };
 
