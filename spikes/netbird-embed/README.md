@@ -48,6 +48,31 @@ the Go C-shared library and link the Rust binaries natively on Linux-x86_64.
 | node_a: SSE + mesh join + reverse proxy | TBC | TBC | Run `cargo run --bin node_a`; confirm `NODE_A_ADDR` is printed |
 | byte-identical SSE round-trip | macOS-arm64 | PASS | `scripts/run-roundtrip.sh` orchestrates node A → mesh → node B; node B diffs captured bytes against `tests/fixtures/sse_expected.txt` |
 | unprivileged (no root/TUN) | macOS-arm64 | PASS | Script refuses to run as root (`EUID == 0`); no `sudo` used; no root-owned TUN/`utun` device created — confirmed via `ifconfig -l` inspection and `SUDO_COMMAND` absence |
+| identity persists across restart | macOS-arm64 | TBC | Run `scripts/restart-persist.sh`; expect same peer / same IP, no new key |
+
+## Identity persistence path
+
+NetBird stores peer identity and credentials on disk at:
+
+```
+$HOME/.netbird/
+```
+
+Key files in this directory:
+
+- **`config.json`** — management URL, device name, WireGuard port, and other
+  connection settings.
+- **`device.db`** (or `id_token.json` / `refresh_token.json` depending on
+  NetBird version) — the WireGuard private key, management API tokens, and
+  OAuth refresh credentials that allow the node to re-authenticate without a
+  new setup key.
+
+When `ClientOptions::setup_key` is `None` (not provided), `netbird-embed` reads
+the stored credentials from this directory and re-registers as the same peer.
+Deleting this directory forces a fresh enrollment requiring a new setup key
+(negative control for the persistence test).
+
+This path informs PRD-0001's `0600` identity-file permission decision.
 
 ## Stack
 
@@ -366,3 +391,35 @@ The unprivileged claim is enforced and confirmed by the following checks inside
 
 These checks together confirm that the round-trip uses the userspace/netstack model
 with no elevated privileges and no root-owned TUN device.
+
+## Running the identity persistence test (issue #12)
+
+```bash
+export NB_SETUP_KEY="<your-setup-key>"
+export NB_MANAGEMENT_URL="http://${NETBIRD_DOMAIN}"
+./scripts/restart-persist.sh
+```
+
+The script enrolls a node with the setup key, records its mesh IP and WireGuard
+public key, stops the node, restarts it **without** `NB_SETUP_KEY`, and verifies
+the same peer rejoins with the same mesh IP.
+
+Expected output: `PASS: Identity persists across restart.` with matching IP,
+pub key, and FQDN across both phases.
+
+### Negative control
+
+To confirm the persistence path is the real mechanism:
+
+1. Run the full test once successfully (so credentials are persisted).
+2. Stop any running `restart-persist` processes.
+3. Delete the identity directory: `rm -rf ~/.netbird`
+4. Run the binary **without** `NB_SETUP_KEY`:
+
+```bash
+unset NB_SETUP_KEY
+./target/debug/restart-persist
+```
+
+This should fail — the node cannot reconnect without stored credentials
+and will require a new setup key.
