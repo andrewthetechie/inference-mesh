@@ -194,7 +194,7 @@ export NB_MANAGEMENT_URL="http://${NETBIRD_DOMAIN}"
 # account credentials recorded in step 5c/5d (NETBIRD_IDP_MGMT_CLIENT_ID and
 # NETBIRD_IDP_MGMT_CLIENT_SECRET).
 NB_ADMIN_TOKEN=$(
-  curl -s "http://${NETBIRD_DOMAIN}/oauth/token" \
+  curl -s "http://${NETBIRD_DOMAIN}/oauth/v2/token" \
     -X POST \
     -d "grant_type=client_credentials" \
     -d "client_id=${NETBIRD_IDP_MGMT_CLIENT_ID}" \
