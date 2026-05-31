@@ -138,7 +138,7 @@ echo ""
 echo "=== Phase 2: Restart without setup key (stored credentials) ==="
 
 PHASE2_LOG=$(mktemp)
-NB_MANAGEMENT_URL="$NB_MANAGEMENT_URL" \
+env -u NB_SETUP_KEY NB_MANAGEMENT_URL="$NB_MANAGEMENT_URL" \
   "$BIN" >"$PHASE2_LOG" 2>&1 &
 PHASE2_PID=$!
 
