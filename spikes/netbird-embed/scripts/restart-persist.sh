@@ -74,7 +74,8 @@ fi
 echo "=== Phase 1: Initial enrollment (with setup key) ==="
 
 PHASE1_LOG=$(mktemp)
-trap 'rm -f "$PHASE1_LOG" "$PHASE2_LOG"' EXIT
+PHASE2_LOG=""
+trap 'rm -f "$PHASE1_LOG" ${PHASE2_LOG:+"$PHASE2_LOG"}' EXIT
 
 NB_SETUP_KEY="$NB_SETUP_KEY" NB_MANAGEMENT_URL="$NB_MANAGEMENT_URL" \
   "$BIN" >"$PHASE1_LOG" 2>&1 &

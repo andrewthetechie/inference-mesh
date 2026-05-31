@@ -409,13 +409,17 @@ pub key, and FQDN across both phases.
 
 ### Negative control
 
-To confirm the persistence path is the real mechanism, delete the identity
-directory and restart:
+To confirm the persistence path is the real mechanism:
+
+1. Run the full test once successfully (so credentials are persisted).
+2. Stop any running `restart-persist` processes.
+3. Delete the identity directory: `rm -rf ~/.netbird`
+4. Run the binary **without** `NB_SETUP_KEY`:
 
 ```bash
-rm -rf ~/.netbird
-./scripts/restart-persist.sh
+unset NB_SETUP_KEY
+./target/debug/restart-persist
 ```
 
-This should fail in Phase 2 — the node cannot reconnect without stored
-credentials and will require a new setup key.
+This should fail — the node cannot reconnect without stored credentials
+and will require a new setup key.
