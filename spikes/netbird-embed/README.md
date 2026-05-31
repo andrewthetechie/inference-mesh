@@ -190,10 +190,22 @@ Via the management API (recommended — reproducible):
 # Management API base URL (used by embedded nodes)
 export NB_MANAGEMENT_URL="http://${NETBIRD_DOMAIN}"
 
+# Obtain a management API JWT from Zitadel using the IdP management service
+# account credentials recorded in step 5c/5d (NETBIRD_IDP_MGMT_CLIENT_ID and
+# NETBIRD_IDP_MGMT_CLIENT_SECRET).
+NB_ADMIN_TOKEN=$(
+  curl -s "http://${NETBIRD_DOMAIN}/oauth/token" \
+    -X POST \
+    -d "grant_type=client_credentials" \
+    -d "client_id=${NETBIRD_IDP_MGMT_CLIENT_ID}" \
+    -d "client_secret=${NETBIRD_IDP_MGMT_CLIENT_SECRET}" \
+    | jq -r '.access_token'
+)
+
 curl -s "${NB_MANAGEMENT_URL}/api/setup-keys" \
   -X POST \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $(get_netbird_admin_token)" \
+  -H "Authorization: Bearer ${NB_ADMIN_TOKEN}" \
   -d '{
     "name": "spike-node-key",
     "expires_in": "24h",
