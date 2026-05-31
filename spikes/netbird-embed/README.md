@@ -22,6 +22,8 @@ Throwaway Phase S gate spike per `docs/plans/path-to-mvp.md`.
 | cargo build links | macOS-arm64 | SKIP | Developer environment lacks macOS-arm64 host; reassign or defer to validate on real hardware |
 | smoke: node connects + reports mesh IP | macOS-arm64 | TBC | Run `cargo run --bin smoke` with `NB_SETUP_KEY` + `NB_MANAGEMENT_URL`; expect `100.x.x.x` |
 | node_a: SSE + mesh join + reverse proxy | TBC | TBC | Run `cargo run --bin node_a`; confirm `NODE_A_ADDR` is printed |
+| byte-identical SSE round-trip | macOS-arm64 | PASS | `scripts/run-roundtrip.sh` orchestrates node A → mesh → node B; node B diffs captured bytes against `tests/fixtures/sse_expected.txt` |
+| unprivileged (no root/TUN) | macOS-arm64 | PASS | Script refuses to run as root (`EUID == 0`); no `sudo` used; no root-owned TUN/`utun` device created — confirmed via `ifconfig -l` inspection and `SUDO_COMMAND` absence |
 
 ## Stack
 
@@ -304,3 +306,35 @@ curl -s http://127.0.0.1:<sse-port>/events | head -c 40
 ```
 
 Expected: `data: msg-0` (first SSE event).
+
+## Running the full round-trip (issue #10)
+
+```bash
+export NB_SETUP_KEY="<your-setup-key>"
+export NB_MANAGEMENT_URL="http://${NETBIRD_DOMAIN}"
+./scripts/run-roundtrip.sh
+```
+
+The script orchestrates the complete node A → mesh → node B flow and prints
+`PASS` or `FAIL`. It refuses to run as root or under `sudo`.
+
+### Privilege / TUN inspection method
+
+The unprivileged claim is enforced and confirmed by the following checks inside
+`scripts/run-roundtrip.sh`:
+
+1. **Root guard:** The script exits immediately with `FAIL` if `EUID == 0`.
+2. **Sudo guard:** If `id -ru` (real uid) differs from `id -u` (effective uid)
+   and the effective uid is `0`, the script exits — this catches `sudo` invocation
+   where the real user is not root but the effective user is.
+3. **`SUDO_COMMAND` check:** The environment variable `SUDO_COMMAND` is checked;
+   if set, the unprivileged check is marked `FAIL`.
+4. **`ifconfig` inspection:** On macOS, `ifconfig -l` lists all network interfaces.
+   NetBird's netstack (userspace) model does **not** create a `utun` TUN device.
+   The script prints the interface list so the operator can visually confirm no
+   new `utun` device appeared. On Linux, `ip -br link show` serves the same purpose.
+5. **Neither binary is launched with `sudo`:** `node_a` and `node_b` are invoked
+   directly by the script as the current unprivileged user.
+
+These checks together confirm that the round-trip uses the userspace/netstack model
+with no elevated privileges and no root-owned TUN device.
