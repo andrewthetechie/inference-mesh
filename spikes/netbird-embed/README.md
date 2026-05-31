@@ -14,11 +14,35 @@ Throwaway Phase S gate spike per `docs/plans/path-to-mvp.md`.
 - **Rust:** edition 2021, MSRV 1.85 (per crate metadata)
 - **CGO:** enabled by default when Go is on `$PATH`
 
+## Host bootstrap (Linux-x86_64 — `ai-dev-2`)
+
+The round-trip was validated on `ubuntu@10.10.0.218` (hostname `ai-dev-2`),
+Linux x86_64, Ubuntu kernel 6.8. Docker 29.5.2 + Compose v5.1.4 and `git` are
+pre-installed. The following steps install the remaining toolchain as a normal
+user:
+
+```bash
+# Install Rust toolchain (rustup)
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+source "$HOME/.cargo/env"
+
+# Install Go (required by netbird-embed build script for CGO)
+wget https://go.dev/dl/go1.24.1.linux-amd64.tar.gz
+rm -rf "$HOME/go"
+tar -C "$HOME" -xzf go1.24.1.linux-amd64.tar.gz
+export PATH="$HOME/go/bin:$PATH"
+```
+
+After installing, `cargo build --bins` from `spikes/netbird-embed/` will compile
+the Go C-shared library and link the Rust binaries natively on Linux-x86_64.
+
 ## Results
 
 | Check | Platform | Result | Notes |
 |-------|----------|--------|-------|
 | cargo build links | Linux-x86_64 | PASS | Binary 4.2 MB; embedded `libnetbird_embed.so` ~51 MB |
+| byte-identical SSE round-trip | Linux-x86_64 | PASS | `scripts/run-roundtrip.sh` exits 0; node B diffs captured bytes against `tests/fixtures/sse_expected.txt`; host: `ubuntu@10.10.0.218` (`ai-dev-2`), Ubuntu 6.8, Docker 29.5.2 + Compose v5.1.4 |
+| unprivileged (no root/TUN) | Linux-x86_64 | PASS | Script refuses to run as root (`EUID == 0`); no `sudo` used; no root-owned TUN device — confirmed via `ip -br link show` (no `tun`/`wt` interface created) and `SUDO_COMMAND` absence |
 | cargo build links | macOS-arm64 | SKIP | Developer environment lacks macOS-arm64 host; reassign or defer to validate on real hardware |
 | smoke: node connects + reports mesh IP | macOS-arm64 | TBC | Run `cargo run --bin smoke` with `NB_SETUP_KEY` + `NB_MANAGEMENT_URL`; expect `100.x.x.x` |
 | node_a: SSE + mesh join + reverse proxy | TBC | TBC | Run `cargo run --bin node_a`; confirm `NODE_A_ADDR` is printed |
@@ -329,10 +353,14 @@ The unprivileged claim is enforced and confirmed by the following checks inside
    where the real user is not root but the effective user is.
 3. **`SUDO_COMMAND` check:** The environment variable `SUDO_COMMAND` is checked;
    if set, the unprivileged check is marked `FAIL`.
-4. **`ifconfig` inspection:** On macOS, `ifconfig -l` lists all network interfaces.
-   NetBird's netstack (userspace) model does **not** create a `utun` TUN device.
-   The script prints the interface list so the operator can visually confirm no
-   new `utun` device appeared. On Linux, `ip -br link show` serves the same purpose.
+4. **Interface inspection (platform-specific):**
+   - **macOS:** `ifconfig -l` lists all network interfaces. NetBird's netstack
+     (userspace) model does **not** create a `utun` TUN device. The script prints
+     the interface list so the operator can visually confirm no new `utun` device
+     appeared.
+   - **Linux:** `ip -br link show` lists all interfaces with state and MAC address.
+     In netstack mode NetBird does **not** create a `tun` or `wt` interface. The
+     operator confirms no new elevated interface appeared in the output.
 5. **Neither binary is launched with `sudo`:** `node_a` and `node_b` are invoked
    directly by the script as the current unprivileged user.
 
