@@ -59,18 +59,12 @@ services:
     image: netbirdio/management:${NETBIRD_MANAGEMENT_TAG:-latest}
     restart: unless-stopped
     networks: [netbird]
+    env_file:
+      - ./.env
     volumes:
       - netbird_management:/var/lib/netbird
-      - ./management.json:/etc/netbird/management.json
-    command: [
-      "--port", "80",
-      "--log-file", "console",
-      "--log-level", "info",
-      "--disable-anonymous-metrics=false",
-      "--single-account-mode-domain=${NETBIRD_DOMAIN}",
-      "--dns-domain=netbird.selfhosted",
-      "--idp-sign-key-refresh-enabled",
-    ]
+      - ./management.json:/etc/netbird/management.json.tpl
+    command: ["/bin/sh", "-c", "envsubst '$$NETBIRD_DOMAIN,$$NETBIRD_RELAY_PROTO,$$NETBIRD_HTTPS_PORT,$$NETBIRD_RELAY_AUTH_SECRET,$$NETBIRD_HTTP_PROTOCOL,$$NETBIRD_AUTH_CLIENT_ID,$$NETBIRD_IDP_MGMT_CLIENT_ID,$$NETBIRD_IDP_MGMT_CLIENT_SECRET,$$NETBIRD_AUTH_CLIENT_ID_CLI' < /etc/netbird/management.json.tpl > /etc/netbird/management.json && netbird management --config /etc/netbird/management.json --log-file console --log-level info --single-account-mode-domain $$NETBIRD_DOMAIN --dns-domain netbird.selfhosted --idp-sign-key-refresh-enabled"]
     logging:
       driver: "json-file"
       options:
