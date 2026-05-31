@@ -21,6 +21,7 @@ Throwaway Phase S gate spike per `docs/plans/path-to-mvp.md`.
 | cargo build links | Linux-x86_64 | PASS | Binary 4.2 MB; embedded `libnetbird_embed.so` ~51 MB |
 | cargo build links | macOS-arm64 | SKIP | Developer environment lacks macOS-arm64 host; reassign or defer to validate on real hardware |
 | smoke: node connects + reports mesh IP | macOS-arm64 | TBC | Run `cargo run --bin smoke` with `NB_SETUP_KEY` + `NB_MANAGEMENT_URL`; expect `100.x.x.x` |
+| node_a: SSE + mesh join + reverse proxy | TBC | TBC | Run `cargo run --bin node_a`; confirm `NODE_A_ADDR` is printed |
 
 ## Stack
 
@@ -263,3 +264,43 @@ Later spike issues (#5 and beyond) consume these two variables to enroll nodes:
 | `NB_SETUP_KEY`      | Single-use persistent setup key for node enrollment        | `<key-from-step-7>`                   |
 
 Set both before running any embedded-node binary. Never commit `NB_SETUP_KEY`.
+
+## Running node A
+
+Node A starts the loopback SSE server, joins the mesh, and exposes the SSE server
+on the mesh via `start_reverse_proxy`. It prints `NODE_A_ADDR=<mesh_ip>:<mesh_port>`
+which node B needs to dial back through the overlay.
+
+```bash
+export NB_SETUP_KEY="<your-setup-key>"
+export NB_MANAGEMENT_URL="http://${NETBIRD_DOMAIN}"
+cargo run --bin node_a
+```
+
+Expected output when successful:
+
+```
+SSE server listening on 127.0.0.1:<port>
+Client started
+  state=Connecting, ip=, management=..., signal=...
+--- Connected ---
+Mesh IP: 100.x.x.x
+start_reverse_proxy Ok — mesh_port=8080
+
+NODE_A_ADDR=100.x.x.x:8080
+
+Node A is running. Press Ctrl+C to stop.
+```
+
+Copy the `NODE_A_ADDR=...` line and paste it as `NODE_A_ADDR` on the machine
+running node B (issue #10).
+
+### Manual validation
+
+From the same host, confirm the SSE server is reachable before involving node B:
+
+```bash
+curl -s http://127.0.0.1:<sse-port>/events | head -c 40
+```
+
+Expected: `data: msg-0` (first SSE event).
