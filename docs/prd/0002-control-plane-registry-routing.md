@@ -1,0 +1,78 @@
+# PRD-0002 — Control Plane: Registry & Routing
+
+- **Status:** Draft
+- **Date:** 2026-05-31
+- **Depends on:** PRD-0003 (auth/identity, used to scope registrations), PRD-0005 (Postgres schema)
+- **Glossary:** [[Registry]], [[Route key]], [[Health]], [[Control plane]], [[Worker agent]], [[Metering proxy]]
+- **ADRs:** ADR-0002, ADR-0003, ADR-0004
+
+## Context
+
+The Registry is the control-plane source of record for which [[Route key]]s exist, their
+mesh addresses, declared [[Model]], [[Health]], and last heartbeat. It also brokers NetBird
+setup keys at enrollment (ADR-0004). It lives inside the single `control-plane` binary
+(see [[Control plane]]) and is the only writer of route state to Postgres.
+
+## Goals
+
+1. Let an authenticated Contributor's agent enroll, register Backends, and heartbeat.
+2. Maintain an accurate, health-gated, TTL-expiring view of servable routes.
+3. Serve route resolution to the Metering proxy without giving it direct DB access (ADR-0003).
+
+## Non-goals
+
+- No scheduling, load balancing, or model selection across routes.
+- No request proxying (that is the Metering proxy).
+
+## Functional requirements
+
+### Enrollment (`POST /enroll`)
+- Auth: valid OIDC identity (from PRD-0003).
+- Mints a one-time, ephemeral, short-expiry NetBird setup key via the NetBird management API
+  (`POST /api/setup-keys`, `usage_limit: 1`, `ephemeral: true`), optionally tagging the peer
+  to the Contributor via `auto_groups`. Returns the key. The NetBird management token is held
+  only by the Control plane (ADR-0004).
+
+### Registration (`PUT /registrations`)
+- Auth: OIDC identity → Contributor. **Contributor is taken from the token, never the body.**
+- Body: `{ host, backends: [{ name, type, model, mesh_ip, mesh_port }] }`.
+- Upserts one route per Backend keyed by `(contributor, host, name)` ([[Route key]]).
+- Enforces Backend `name` uniqueness within the Host. Rejects registration for a Contributor
+  other than the authenticated one.
+
+### Heartbeat (`POST /heartbeat`)
+- Body: `{ host, backends: [{ name, healthy: bool }] }`. Updates `last_seen` and per-Backend
+  health.
+
+### TTL & health gating
+- A route is **stale** if no heartbeat within **~30s** (3 missed 10s beats). A background
+  reaper marks stale routes unservable; routes may be deleted after a longer grace window.
+- A route is **servable** iff: heartbeat within TTL **and** the Backend's last probe healthy
+  (see [[Health]]).
+
+### Route resolution (`GET /routes`)
+- Consumed by the Metering proxy. Returns currently **servable** routes with
+  `(contributor, host, backend) → { mesh_ip, mesh_port, type, model }`.
+- Supports a bulk fetch for the proxy's in-memory table (polled every 2–5s) plus single-key
+  lookup for cache misses. Unservable/absent keys are simply not returned (proxy → 503).
+
+## Interfaces
+
+- REST/JSON. Agent endpoints authenticated via OIDC bearer (PRD-0003). The `GET /routes`
+  endpoint is an internal/service call from the Metering proxy — see Open questions for its
+  auth.
+
+## Acceptance criteria
+
+- A registered, heartbeating, healthy Backend appears in `GET /routes`; stopping heartbeats
+  removes it within the TTL window.
+- An agent authenticated as `aherrington` cannot register a Host under `jriley` (rejected).
+- Two Backends with the same `name` on one Host are rejected; the same `name` on two Hosts is
+  fine.
+- `POST /enroll` returns a usable single-use setup key and the resulting peer is tagged to the
+  Contributor.
+
+## Open questions
+
+- Metering-proxy → `GET /routes` auth: service token vs mesh-only network trust vs mTLS.
+- Whether to soft-delete vs hard-delete expired routes (history is in the Ledger regardless).
