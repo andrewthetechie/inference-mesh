@@ -50,6 +50,29 @@ the Go C-shared library and link the Rust binaries natively on Linux-x86_64.
 | unprivileged (no root/TUN) | macOS-arm64 | PASS | Script refuses to run as root (`EUID == 0`); no `sudo` used; no root-owned TUN/`utun` device created — confirmed via `ifconfig -l` inspection and `SUDO_COMMAND` absence |
 | identity persists across restart | macOS-arm64 | TBC | Run `scripts/restart-persist.sh`; expect same peer / same IP, no new key |
 
+## Cross-build matrix (issue #13)
+
+`scripts/cross-build.sh` attempts `cargo build --target <triple>` for each of the four
+target platforms and reports per-target build/link result. Run it from the project root:
+
+```bash
+./scripts/cross-build.sh
+```
+
+| Target                     | builds+links | Toolchain needed                                   | Notes |
+|---------------------------|-------------|---------------------------------------------------|-------|
+| x86_64-unknown-linux-gnu  | PASS        | Native (Rust + Go on host)                        | Binary 4.2 MB; embedded `libnetbird_embed.so` ~51 MB |
+| aarch64-unknown-linux-gnu | FAIL        | `cross` + Docker, or aarch64 OpenSSL sysroot      | `openssl-sys` cannot find aarch64 OpenSSL via pkg-config; needs cross-compilation sysroot or `cross`/Docker container with aarch64 dev libraries |
+| x86_64-apple-darwin       | FAIL        | osxcross, or native macOS CI runner               | Go CGO cannot find a darwin-targeting clang cross-compiler; needs osxcross toolchain or a macOS host to produce the `.dylib` |
+| aarch64-apple-darwin      | FAIL        | osxcross (arm64 SDK), or native macOS CI runner   | Same as x86_64-apple-darwin — Go CGO requires a darwin C cross-compiler; without it the embedded `.dylib` cannot be produced |
+
+**Summary:** Only the native host target (`x86_64-unknown-linux-gnu`) builds from this
+machine. The three cross targets each require infrastructure not present on this host:
+aarch64-linux needs a cross-compilation sysroot with OpenSSL dev libraries, and both
+darwin targets need a macOS C cross-compiler for Go's CGO. A CI with native runners
+(e.g. GitHub Actions `ubuntu-latest` for aarch64 via `cross`, and `macos-latest` for
+both darwin targets) can close these gaps.
+
 ## Identity persistence path
 
 NetBird stores peer identity and credentials on disk at:
