@@ -24,8 +24,18 @@ The **Control plane brokers setup keys**. Enrollment flow:
 1. Contributor runs the `agent`; it performs OIDC device-code login against Authentik.
 2. The Control plane verifies the authenticated Contributor identity.
 3. The Control plane calls the NetBird management API (`POST /api/setup-keys`) to mint a
-   **one-time, ephemeral, short-expiry** setup key (`usage_limit: 1`, `ephemeral: true`,
-   small `expires_in`), optionally tagging the peer to the Contributor via `auto_groups`.
+   **one-time, short-expiry** setup key (`usage_limit: 1`, small `expires_in`), optionally
+   tagging the peer to the Contributor via `auto_groups`.
+
+   > **Amendment (2026-05-31): peers are persistent, not ephemeral.** The original decision
+   > set `ephemeral: true`. That conflicts with PRD-0001's first-class "sleeping laptops"
+   > requirement: NetBird reaps ephemeral peers after a short offline window, and the
+   > single-use key is already consumed, forcing a re-enroll on every wake. Contributor
+   > agents instead provision **persistent** peers and **persist their NetBird identity**
+   > locally, reconnecting with stored credentials on wake (no re-enroll, no new key). Route
+   > freshness is already guaranteed by the Registry's ~30s TTL, so we don't need NetBird's
+   > ephemeral reaping for serving correctness; stale-peer cleanup becomes a minor
+   > management-plane chore. Keys remain **single-use + short-expiry** for first enrollment.
 4. The Control plane returns the key to the agent, which joins the mesh in-process.
 
 The Control plane holds the NetBird management token; agents never see it. NetBird is

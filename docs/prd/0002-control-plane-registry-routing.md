@@ -2,9 +2,14 @@
 
 - **Status:** Draft
 - **Date:** 2026-05-31
-- **Depends on:** PRD-0003 (auth/identity, used to scope registrations), PRD-0005 (Postgres schema)
+- **Depends on:** PRD-0003 (flat-file token → Contributor handle, used to scope registrations)
 - **Glossary:** [[Registry]], [[Route key]], [[Health]], [[Control plane]], [[Worker agent]], [[Metering proxy]]
-- **ADRs:** ADR-0002, ADR-0003, ADR-0004
+- **ADRs:** ADR-0002, ADR-0003, ADR-0004, ADR-0006
+
+> **MVP note (ADR-0006):** agent-facing endpoints are authenticated with a **flat-file token**
+> (PRD-0003), not OIDC. The Contributor handle is still derived **server-side** from the
+> credential, never the body — only the credential type changes. This PRD owns the `routes`
+> table for MVP (moved from PRD-0005, which is deferred).
 
 ## Context
 
@@ -26,29 +31,51 @@ setup keys at enrollment (ADR-0004). It lives inside the single `control-plane` 
 
 ## Functional requirements
 
+### Schema (`routes` table — Postgres, migrated via sqlx/refinery)
+- `routes` — contributor, host, backend name, **backend_type**, **model**, mesh_ip, mesh_port,
+  healthy, last_seen_at, created_at. PK `(contributor, host, name)`.
+- **Reserved future-weighting columns** (nullable, unused in MVP): `model_size_b`,
+  `gpu_class`, `vram_gb`. (`principals`, `api_tokens`, `requests` are deferred — PRD-0005.)
+
 ### Enrollment (`POST /enroll`)
-- Auth: valid OIDC identity (from PRD-0003).
+- Auth: a valid flat-file token resolving to a Contributor (PRD-0003).
 - Mints a one-time, ephemeral, short-expiry NetBird setup key via the NetBird management API
   (`POST /api/setup-keys`, `usage_limit: 1`, `ephemeral: true`), optionally tagging the peer
   to the Contributor via `auto_groups`. Returns the key. The NetBird management token is held
   only by the Control plane (ADR-0004).
 
 ### Registration (`PUT /registrations`)
-- Auth: OIDC identity → Contributor. **Contributor is taken from the token, never the body.**
+- Auth: flat-file token → Contributor handle. **Contributor is taken from the resolved token,
+  never the body.**
 - Body: `{ host, backends: [{ name, type, model, mesh_ip, mesh_port }] }`.
-- Upserts one route per Backend keyed by `(contributor, host, name)` ([[Route key]]).
+- **Full-state-per-Host upsert** (PUT semantics): the body is the *complete* set of that
+  Host's Backends. The Registry upserts each `(contributor, host, name)` ([[Route key]]) and
+  **removes any route for that `(contributor, host)` whose `name` is absent from the body**.
+  This makes backend-removal and sleep/wake re-registration self-healing with no separate
+  delete endpoint. `mesh_ip`/`mesh_port` are the agent's mesh-reachable address (from
+  `status().ip` + the assigned reverse-proxy port); the Backend's loopback port is
+  agent-internal and never sent.
 - Enforces Backend `name` uniqueness within the Host. Rejects registration for a Contributor
   other than the authenticated one.
+- Note: the `common` registration types in the repo today are scaffolding for CI/Cargo and
+  will be rewritten to this shape (per-Backend stub → `{ host, backends: [...] }`).
 
 ### Heartbeat (`POST /heartbeat`)
 - Body: `{ host, backends: [{ name, healthy: bool }] }`. Updates `last_seen` and per-Backend
   health.
 
-### TTL & health gating
-- A route is **stale** if no heartbeat within **~30s** (3 missed 10s beats). A background
-  reaper marks stale routes unservable; routes may be deleted after a longer grace window.
-- A route is **servable** iff: heartbeat within TTL **and** the Backend's last probe healthy
-  (see [[Health]]).
+### TTL & health gating (lifecycle state machine)
+- **Servable** iff heartbeat within **~30s** (3 missed 10s beats) **and** the Backend's last
+  probe healthy (see [[Health]]). Only servable routes are returned by `GET /routes`.
+- **Soft-unservable**: missed >30s **or** probe unhealthy → the row is **kept** with
+  `healthy=false` and **excluded** from `GET /routes`. Keeps the row for debugging and avoids
+  churn on brief blips.
+- **Hard-delete** triggers: (a) no heartbeat for a longer **grace window (~5 min)** →
+  reaper deletes; (b) **explicit deregister** (a Backend absent from a full-state `PUT`, or an
+  empty `PUT` for the Host) → deleted **immediately**.
+- The reaper runs every **~10s** (aligned to the heartbeat interval). Hard-delete (not
+  soft-delete) for MVP: there is **no Ledger** to preserve history (ADR-0006), and the
+  `routes` table is pure current-state.
 
 ### Route resolution (`GET /routes`)
 - Consumed by the Metering proxy. Returns currently **servable** routes with
@@ -58,9 +85,12 @@ setup keys at enrollment (ADR-0004). It lives inside the single `control-plane` 
 
 ## Interfaces
 
-- REST/JSON. Agent endpoints authenticated via OIDC bearer (PRD-0003). The `GET /routes`
-  endpoint is an internal/service call from the Metering proxy — see Open questions for its
-  auth.
+- REST/JSON. Agent endpoints authenticated via a flat-file bearer token (PRD-0003). The
+  `GET /routes` endpoint is an internal/service call from the routing proxy — reached over the
+  **internal compose network**, unauthenticated, for MVP (ADR-0006). The control-plane's API
+  port is **never published to the host** (only the proxy and Traefik are public-facing); that
+  is the trust boundary. The target auth (service token vs mTLS) returns post-MVP — see Open
+  questions.
 
 ## Acceptance criteria
 
@@ -75,4 +105,5 @@ setup keys at enrollment (ADR-0004). It lives inside the single `control-plane` 
 ## Open questions
 
 - Metering-proxy → `GET /routes` auth: service token vs mesh-only network trust vs mTLS.
-- Whether to soft-delete vs hard-delete expired routes (history is in the Ledger regardless).
+- ~~Soft-delete vs hard-delete expired routes~~ — **resolved**: soft-unservable → hard-delete
+  after ~5 min grace; explicit deregister deletes immediately; reaper ~10s. (No Ledger in MVP.)

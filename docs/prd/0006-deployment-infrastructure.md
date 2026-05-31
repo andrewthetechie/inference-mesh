@@ -1,16 +1,20 @@
 # PRD-0006 — Deployment & Infrastructure
 
-- **Status:** Draft
+- **Status:** Draft — MVP stack trimmed per ADR-0006 (no Authentik, Prometheus, or Grafana).
 - **Date:** 2026-05-31
-- **Depends on:** PRD-0002, PRD-0003, PRD-0004, PRD-0005 (the things being deployed)
+- **Depends on:** PRD-0002, PRD-0003, PRD-0004 (PRD-0005 deferred from MVP)
 - **Glossary:** [[Ingress]], [[Control plane]], [[Metering proxy]], [[Registry]]
-- **ADRs:** ADR-0001, ADR-0002, ADR-0003, ADR-0004
+- **ADRs:** ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0006
 
 ## Context
 
 The system is internal, run in production by a trusted collective. This PRD defines how the
-central stack is deployed and operated, including self-hosted NetBird and Authentik. The
-central server is **dual-homed**: a public HTTPS endpoint and a NetBird mesh participant.
+central stack is deployed and operated, including self-hosted NetBird. The central server is
+**dual-homed**: a public HTTPS endpoint and a NetBird mesh participant.
+
+> **MVP note (ADR-0006):** the MVP stack drops **Authentik**, **Prometheus**, and **Grafana**;
+> the public endpoint is **unauthenticated** and must be kept private/network-restricted.
+> Those components (and OIDC secrets) return with the PRD-0003/PRD-0005 targets.
 
 ## Goals
 
@@ -26,12 +30,16 @@ central server is **dual-homed**: a public HTTPS endpoint and a NetBird mesh par
 
 ## Functional requirements
 
-### Topology (central server)
-- `docker-compose` (MVP) running: **Traefik**, **metering-proxy**, **control-plane**,
-  **Postgres**, **Prometheus**, **Grafana**, plus self-hosted **NetBird** (management/signal,
-  + relay/TURN) and **Authentik**.
+### Topology (central server, MVP — ADR-0006)
+- `docker-compose` running: **Traefik** (TLS + path routing only), **metering-proxy**
+  (routing only), **control-plane**, **Postgres**, plus self-hosted **NetBird**
+  (management/signal, + relay/TURN). **No Authentik, Prometheus, or Grafana for MVP.**
 - The central server (or the metering-proxy container) is a NetBird node so it can reach
-  Contributor Backends over the mesh.
+  Contributor Backends over the mesh. It joins as a **statically-provisioned, long-lived
+  (non-ephemeral) peer**, set up **once at deploy time** with a setup key the operator
+  generates out-of-band and injects as a secret (see Secrets). It is **not** an enrollee:
+  the ephemeral single-use `/enroll` broker (ADR-0004) is contributor-agents-only and does
+  not apply to central components.
 - NetBird relay/TURN deployed so Contributors behind residential NAT can connect.
 
 ### DNS & TLS
@@ -39,9 +47,12 @@ central server is **dual-homed**: a public HTTPS endpoint and a NetBird mesh par
   (HTTP-01 or DNS-01).
 
 ### Secrets
-- NetBird management API token (control-plane only — ADR-0004), Authentik client secret,
-  Postgres credentials, ACME account. Provided via env/secret files; documented and kept out
-  of VCS.
+- **MVP (ADR-0006):** NetBird management API token (control-plane only — ADR-0004), the
+  central proxy's **long-lived NetBird setup key / peer credential** (metering-proxy only;
+  provisioned once at deploy), the **flat-file token store** (mounted to control-plane,
+  `0600`), Postgres credentials, ACME account. Provided via env/secret files; documented and
+  kept out of VCS.
+- **Deferred:** Authentik client secret (returns with OIDC).
 
 ### Agent distribution
 - Build `agent` for `linux/{x86_64,arm64}` and `macos/{x86_64,arm64}`. Note the `netbird-embed`
@@ -49,19 +60,29 @@ central server is **dual-homed**: a public HTTPS endpoint and a NetBird mesh par
   instructions and config template.
 
 ### Backups & ops
-- Regular Postgres backups (the Ledger is authoritative and must survive). Document restore.
-- Platform self-observability via the same Prometheus/Grafana.
+- Regular Postgres backups (covers the `routes` table for MVP; becomes the authoritative
+  Ledger backup when PRD-0005 returns). Document restore.
+- Platform self-observability via Prometheus/Grafana is **deferred** with PRD-0005 (ADR-0006);
+  MVP relies on container/structured logs.
 
 ## Acceptance criteria
 
-- `docker compose up` brings up the full central stack with valid TLS on the public hostname.
-- A Contributor behind residential NAT can enroll and serve traffic end-to-end.
+- `docker compose up` brings up the trimmed central stack (Traefik, control-plane,
+  metering-proxy, Postgres, NetBird) with valid TLS on the public hostname.
+- A Contributor behind residential NAT can enroll (with a flat-file token) and serve traffic
+  end-to-end.
 - Secrets are injected at runtime, absent from the repo, and the NetBird management token is
   reachable only by the control-plane.
 - Agent binaries build and run on all four target platforms.
 
 ## Open questions
 
-- Self-host Authentik and NetBird in the same compose vs as external/managed dependencies.
-- Central server sizing (CPU/RAM/bandwidth) for expected fleet size.
-- Whether a staging environment exists for MVP or just production.
+- ~~Self-host NetBird in the same compose vs external/managed~~ — **resolved**: self-host
+  **in the same compose** for MVP, isolated as its own compose file via `include`/profile (it
+  is itself a multi-container stack with its own datastore) so it can be split out later.
+- ~~Central server sizing~~ — **resolved (as measure-don't-pre-optimize)**: the central proxy
+  is **in the data path** (it `dial`s every backend, so **all inference bandwidth transits
+  it** — not just relay/TURN). Start with **one modest VM (~4 vCPU / 8 GB, generous
+  bandwidth)** and measure during MVP.
+- ~~Staging vs production~~ — **resolved**: **production only** for MVP; local docker-compose
+  is the pre-prod environment. A real staging env is post-MVP.

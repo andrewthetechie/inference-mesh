@@ -3,6 +3,14 @@
 A glossary of the domain language for inference-mesh. This file is a glossary, not a
 spec — it defines what words mean, not how things are built.
 
+> **MVP deferrals (ADR-0006).** These definitions describe the *target* system. The MVP
+> defers several of them: **Authentik/OIDC** and the `ri_live_` **API token** lifecycle are
+> replaced by a flat-file token that only scopes [[#Contributor]] identity; the **Auth
+> service** / forward-auth and consumer-side request auth are deferred (requests route
+> unauthenticated); the **Metering proxy** runs routing-only with **no metering**; and the
+> **Ledger** is not written. The words still mean what's below — see ADR-0006 for what MVP
+> actually ships.
+
 ## Glossary
 
 ### Contributor
