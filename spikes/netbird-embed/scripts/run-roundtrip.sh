@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# run-roundtrip.sh — full node-A → mesh → node-B SSE round-trip on macOS-arm64
+# run-roundtrip.sh — full node-A → mesh → node-B SSE round-trip
 # Runs entirely unprivileged (no root, no TUN, no sudo).
+# Supports macOS-arm64 and Linux-x86_64.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -128,32 +129,29 @@ echo "=== Unprivileged / netstack model check ==="
 UNPRIV_PASS=true
 
 # Check: no root-owned utun/TUN interfaces were created during this run.
-# On macOS, NetBird in netstack mode does NOT create a utun device.
+# NetBird in netstack (userspace) mode does NOT create a TUN device on any
+# platform. On macOS this means no new `utun`; on Linux no new `tun`/`wt`
+# interface. We confirm we are not root, no sudo is in use, and no new
+# elevated interface appeared.
 if command -v ifconfig >/dev/null 2>&1; then
-  # List any utun interfaces and check their ownership (ifconfig doesn't show
-  # ownership, but the absence of a root-required interface is the signal).
-  # We confirm we are not root and that no TUN device was created that we
-  # didn't already have before this script ran.
+  # macOS: `ifconfig -l` lists all network interfaces.
   echo "Interface list (macOS):"
   ifconfig -l 2>/dev/null || echo "  (ifconfig -l not available)"
-
-  # Check for any utun interfaces owned by root (would require elevated privileges)
-  # On macOS, utun interfaces are visible to all users, but creating one
-  # typically requires root. If we're running unprivileged and there's no
-  # new utun, the netstack model is confirmed.
-  echo "Checking for root-owned TUN devices …"
-  if [[ -n "${SUDO_COMMAND:-}" ]]; then
-    echo "FAIL: SUDO_COMMAND is set — script may have been invoked via sudo." >&2
-    UNPRIV_PASS=false
-  else
-    echo "  No sudo detected. SUDO_COMMAND is not set."
-  fi
 else
-  # Linux fallback: use ip link
+  # Linux: `ip -br link show` lists all interfaces with state and MAC.
   if command -v ip >/dev/null 2>&1; then
     echo "Interface list (Linux):"
     ip -br link show 2>/dev/null || echo "  (ip link not available)"
   fi
+fi
+
+# SUDO_COMMAND check (both platforms)
+echo "Checking for root-owned TUN devices …"
+if [[ -n "${SUDO_COMMAND:-}" ]]; then
+  echo "FAIL: SUDO_COMMAND is set — script may have been invoked via sudo." >&2
+  UNPRIV_PASS=false
+else
+  echo "  No sudo detected. SUDO_COMMAND is not set."
 fi
 
 if $UNPRIV_PASS; then
