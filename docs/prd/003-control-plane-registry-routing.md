@@ -1,15 +1,18 @@
-# PRD-0002 — Control Plane: Registry & Routing
+# PRD-003 — Control Plane: Registry & Routing
 
 - **Status:** Draft
 - **Date:** 2026-05-31
-- **Depends on:** PRD-0003 (flat-file token → Contributor handle, used to scope registrations)
+- **Depends on:** PRD-002 (flat-file token → Contributor handle, used to scope registrations);
+  PRD-001 (workspace + the `routes` migration this PRD consumes)
 - **Glossary:** [[Registry]], [[Route key]], [[Health]], [[Control plane]], [[Worker agent]], [[Metering proxy]]
-- **ADRs:** ADR-0002, ADR-0003, ADR-0004, ADR-0006
+- **ADRs:** ADR-0002, ADR-0003, ADR-0004, ADR-0006, ADR-0007
 
 > **MVP note (ADR-0006):** agent-facing endpoints are authenticated with a **flat-file token**
-> (PRD-0003), not OIDC. The Contributor handle is still derived **server-side** from the
-> credential, never the body — only the credential type changes. This PRD owns the `routes`
-> table for MVP (moved from PRD-0005, which is deferred).
+> (PRD-002), not OIDC. The Contributor handle is still derived **server-side** from the
+> credential, never the body — only the credential type changes. This PRD is the only **writer**
+> of route state, but it **consumes** the `routes` schema created by PRD-001 (Foundations) — it
+> does not own the migration (ADR-0007). The schema moved out of the deferred old PRD-0005
+> (now PRD-008).
 
 ## Context
 
@@ -31,14 +34,16 @@ setup keys at enrollment (ADR-0004). It lives inside the single `control-plane` 
 
 ## Functional requirements
 
-### Schema (`routes` table — Postgres, migrated via sqlx/refinery)
+### Schema (`routes` table — created by PRD-001, consumed here)
+The `routes` migration is **owned by PRD-001 (Foundations)**; this PRD reads and writes the
+table but does not define it. For reference, the shape it relies on:
 - `routes` — contributor, host, backend name, **backend_type**, **model**, mesh_ip, mesh_port,
   healthy, last_seen_at, created_at. PK `(contributor, host, name)`.
 - **Reserved future-weighting columns** (nullable, unused in MVP): `model_size_b`,
-  `gpu_class`, `vram_gb`. (`principals`, `api_tokens`, `requests` are deferred — PRD-0005.)
+  `gpu_class`, `vram_gb`. (`principals`, `api_tokens`, `requests` are deferred — PRD-008.)
 
 ### Enrollment (`POST /enroll`)
-- Auth: a valid flat-file token resolving to a Contributor (PRD-0003).
+- Auth: a valid flat-file token resolving to a Contributor (PRD-002).
 - Mints a one-time, ephemeral, short-expiry NetBird setup key via the NetBird management API
   (`POST /api/setup-keys`, `usage_limit: 1`, `ephemeral: true`), optionally tagging the peer
   to the Contributor via `auto_groups`. Returns the key. The NetBird management token is held
@@ -85,7 +90,7 @@ setup keys at enrollment (ADR-0004). It lives inside the single `control-plane` 
 
 ## Interfaces
 
-- REST/JSON. Agent endpoints authenticated via a flat-file bearer token (PRD-0003). The
+- REST/JSON. Agent endpoints authenticated via a flat-file bearer token (PRD-002). The
   `GET /routes` endpoint is an internal/service call from the routing proxy — reached over the
   **internal compose network**, unauthenticated, for MVP (ADR-0006). The control-plane's API
   port is **never published to the host** (only the proxy and Traefik are public-facing); that

@@ -10,7 +10,7 @@ Accepted
 
 ADR-0003 makes Postgres the authoritative per-request [[Ledger]] and states the Metering
 proxy must persist rows "without adding latency (async/batched writes)." It also says route
-resolution must be served to the proxy "without giving it direct DB access," and PRD-0002
+resolution must be served to the proxy "without giving it direct DB access," and PRD-003
 declares the control plane "the only writer of route state to Postgres." Read together,
 these left the *ledger write path* genuinely undefined: does the proxy write `requests`
 directly, or hand rows to the control plane over an API? And what happens to a row when
@@ -41,7 +41,7 @@ The write path is **durable and non-blocking**:
 
 ## Consequences
 
-- The proxy needs Postgres credentials in deployment (PRD-0006), scoped to `INSERT` on
+- The proxy needs Postgres credentials in deployment (PRD-006), scoped to `INSERT` on
   `requests` only.
 - The control plane is not a throughput bottleneck or a single point of failure for
   accounting; the data path owns its own write throughput.

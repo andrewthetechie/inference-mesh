@@ -1,9 +1,9 @@
-# PRD-0007 — `netbird-embed` Spike (Phase S hard gate)
+# PRD-007 — `netbird-embed` Spike (hard gate)
 
-- **Status:** Draft — throwaway spike; deleted on completion per its own exit step.
+- **Status:** **GO** (2026-06-01) — all gate criteria passed; recorded in ADR-0002.
 - **Date:** 2026-05-31
 - **Depends on:** None (this is the gate that precedes Phases 1–4)
-- **Gates:** PRD-0001, PRD-0002, PRD-0004, PRD-0006 (none are decomposed into committed work until this passes)
+- **Gates:** PRD-001, PRD-002, PRD-003, PRD-004, PRD-005, PRD-006 (none are decomposed into committed work until this passes)
 - **Glossary:** [[Worker agent]], [[Metering proxy]], [[Host]], [[Backend]]
 - **ADRs:** ADR-0002 (single-binary agent owns NetBird), ADR-0004 (+2026-05-31 persistent-peer amendment)
 
@@ -43,7 +43,7 @@ shipped system and the spike code is deleted once results are recorded in ADR-00
 - No control-plane brokering of setup keys (ADR-0004 flow) — keys are minted by hand.
 - No metering, auth, routing logic, or Registry — those are Phases 1–4.
 - No hardening of the self-hosted NetBird stack — it is the disposable version of what
-  PRD-0006 later hardens.
+  PRD-006 later hardens.
 
 ## Functional requirements
 
@@ -55,7 +55,7 @@ shipped system and the spike code is deleted once results are recorded in ADR-00
 ### Dependency & linking
 - Resolve how `netbird-embed` v0.3.1 is consumed (crates.io vs git tag/rev) and link it on
   macOS-arm64. The crate embeds a Go C-shared library and is expected to require a Go
-  toolchain to build (PRD-0006 notes **Go ≥ 1.25**); document the exact prerequisites.
+  toolchain to build (PRD-006 notes **Go ≥ 1.25**); document the exact prerequisites.
 
 ### Self-hosted NetBird
 - Throwaway compose stack (management/signal, relay/TURN — coturn, dashboard, bundled IdP)
@@ -83,24 +83,26 @@ shipped system and the spike code is deleted once results are recorded in ADR-00
 ### Identity persistence
 - Stop a node, restart it **without** a fresh setup key, and confirm it rejoins as the
   **same** persistent peer with the **same** mesh IP. Document the on-disk persistence path
-  (informs PRD-0001's `0600` identity-file decision).
+  (informs PRD-004's `0600` identity-file decision).
 
 ## Success criteria (gate)
 
 The gate **passes** only when **all** hold and are recorded in ADR-0002:
 
-- [ ] `netbird-embed` v0.3.1 links into a Rust binary on macOS-arm64.
-- [ ] Byte-identical SSE round-trip through the self-hosted mesh on **macOS-arm64**, unprivileged.
-- [ ] Byte-identical SSE round-trip through the self-hosted mesh on **Linux-x86_64**, unprivileged.
-- [ ] A stopped node rejoins as the same persistent peer (same mesh IP, no new key) after restart.
-- [ ] The `.so` builds/links for all four targets (or any gap is documented with its reason).
+- [x] `netbird-embed` v0.3.1 links into a Rust binary on macOS-arm64.
+- [x] Byte-identical SSE round-trip through the self-hosted mesh on **macOS-arm64**, unprivileged.
+- [x] Byte-identical SSE round-trip through the self-hosted mesh on **Linux-x86_64**, unprivileged.
+- [x] A stopped node rejoins as the same persistent peer (same mesh IP, no new key) after restart.
+- [x] The `.so` builds/links for all four targets (or any gap is documented with its reason).
 
-**Exit:** the round-trip works on both platforms unprivileged → **GO** (Phases 1–4 may be
-decomposed). Otherwise → **NO-GO**, and ADR-0002 is revisited.
+**Exit:** ~~the round-trip works on both platforms unprivileged →~~ **GO** (Phases 1–4 may be
+decomposed). ~~Otherwise → **NO-GO**, and ADR-0002 is revisited.~~
+
+**Result (2026-06-01):** GO. All five criteria passed. Cross-compile matrix: 2/4 native builds pass; cross-compilation from macOS to Linux fails due to openssl-sys sysroot (host toolchain limitation, not target viability — documented in ADR-0002).
 
 ## Decomposition
 
-Tracked as 14 `ready-for-agent` GitHub issues labelled `prd-0007` + `spike-netbird`, in a
+Tracked as 14 `ready-for-agent` GitHub issues labelled `prd-007` + `spike-netbird`, in a
 blocked-by chain: scaffold → link → (compose → runbook → smoke) + (SSE server) + (diff util)
 → node A / node B → macOS round-trip → {Linux round-trip, identity persistence} +
 cross-compile matrix → record GO/NO-GO in ADR-0002 and tear down.

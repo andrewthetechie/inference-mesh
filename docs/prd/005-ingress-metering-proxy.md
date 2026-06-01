@@ -1,10 +1,10 @@
-# PRD-0004 — Ingress & Routing Proxy
+# PRD-005 — Ingress & Routing Proxy
 
 - **Status:** MVP scope reduced to a routing-only proxy (ADR-0006). The *metering* half —
   response observation, token parsers, Ledger writes, Prometheus — is the post-MVP target;
-  see "Deferred target" below.
+  see "Post-MVP" below.
 - **Date:** 2026-05-31
-- **Depends on:** PRD-0002 (route resolution)
+- **Depends on:** PRD-003 (route resolution); PRD-001 (workspace + `common` crate)
 - **Glossary:** [[Ingress]], [[Metering proxy]], [[Route key]], [[Backend type]], [[Model]], [[Ledger]], [[Consumer]], [[Project]]
 - **ADRs:** ADR-0001 (proxy in data path), ADR-0003, ADR-0006
 
@@ -59,16 +59,16 @@ request/response **bodies**; path prefix-stripping is routing, not transformatio
 
 ---
 
-## Deferred target (post-MVP — ADR-0006)
+## Post-MVP — metering & edge auth (ADR-0006)
 
 Restored after the mesh is proven, in two waves:
 
-### Edge auth (returns with PRD-0003 target)
+### Edge auth (returns with PRD-002 *Post-MVP*)
 - Traefik forward-auth (`GET /authz`) → metering-proxy. **Strip client-supplied `X-IM-*`**
   before forward-auth; pass trusted `X-IM-Consumer` / `X-IM-Project` downstream. The proxy
   reads those trusted headers.
 
-### Metering (returns with PRD-0005)
+### Metering (returns with PRD-008)
 - **Observe** the response (tee): per-[[Backend type]] read-only parser (`llamacpp`, `vllm`)
   extracts `usage` (prompt/completion/total) and computes tokens/sec from timing. Tokens are
   **null** when absent or unrecognized.
@@ -76,13 +76,13 @@ Restored after the mesh is proven, in two waves:
 - Write one [[Ledger]] row (async/batched, off the hot path) with full attribution:
   `consumer, project, contributor, host, backend, backend_type, model (from route), tokens,
   latency, success, streamed, timestamp`.
-- Expose Prometheus metrics (PRD-0005).
+- Expose Prometheus metrics (PRD-008).
 
 ## Open questions
 
 - Tee/buffer bounds and backpressure strategy to avoid unbounded memory on large streams
   (returns with metering).
 - WebSocket accounting: transport-only (tokens N/A) — confirm during build.
-- Proxy → control-plane `/routes` auth (shared with PRD-0002 open question) — for MVP, reached
+- Proxy → control-plane `/routes` auth (shared with PRD-003 open question) — for MVP, reached
   over the **internal compose network**, unauthenticated, with the control-plane API port
   unpublished. Service-token/mTLS is the post-MVP target.

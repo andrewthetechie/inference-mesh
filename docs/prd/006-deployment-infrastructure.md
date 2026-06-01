@@ -1,8 +1,8 @@
-# PRD-0006 — Deployment & Infrastructure
+# PRD-006 — Deployment & Infrastructure
 
 - **Status:** Draft — MVP stack trimmed per ADR-0006 (no Authentik, Prometheus, or Grafana).
 - **Date:** 2026-05-31
-- **Depends on:** PRD-0002, PRD-0003, PRD-0004 (PRD-0005 deferred from MVP)
+- **Depends on:** PRD-002, PRD-003, PRD-004, PRD-005 (PRD-008 deferred from MVP)
 - **Glossary:** [[Ingress]], [[Control plane]], [[Metering proxy]], [[Registry]]
 - **ADRs:** ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0006
 
@@ -14,7 +14,7 @@ central stack is deployed and operated, including self-hosted NetBird. The centr
 
 > **MVP note (ADR-0006):** the MVP stack drops **Authentik**, **Prometheus**, and **Grafana**;
 > the public endpoint is **unauthenticated** and must be kept private/network-restricted.
-> Those components (and OIDC secrets) return with the PRD-0003/PRD-0005 targets.
+> Those components (and OIDC secrets) return with the PRD-002 *Post-MVP* / PRD-008 targets.
 
 ## Goals
 
@@ -61,8 +61,8 @@ central stack is deployed and operated, including self-hosted NetBird. The centr
 
 ### Backups & ops
 - Regular Postgres backups (covers the `routes` table for MVP; becomes the authoritative
-  Ledger backup when PRD-0005 returns). Document restore.
-- Platform self-observability via Prometheus/Grafana is **deferred** with PRD-0005 (ADR-0006);
+  Ledger backup when PRD-008 returns). Document restore.
+- Platform self-observability via Prometheus/Grafana is **deferred** with PRD-008 (ADR-0006);
   MVP relies on container/structured logs.
 
 ## Acceptance criteria

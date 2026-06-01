@@ -1,11 +1,11 @@
-# PRD-0003 — Control Plane: Identity & Tokens
+# PRD-002 — Control Plane: Identity & Tokens
 
 - **Status:** MVP scope reduced to flat-file Contributor tokens (ADR-0006). OIDC / consumer
-  auth / `ri_live_` token lifecycle is the post-MVP target — see "Deferred target" below.
+  auth / `ri_live_` token lifecycle is the post-MVP target — see "Post-MVP" below.
 - **Date:** 2026-05-31
-- **Depended on by:** PRD-0002 (the Registry consumes the resolved handle to scope
-  registrations). The MVP resolver is **standalone — it has no dependency of its own**. Build
-  order: resolver (this PRD) before the Registry endpoints (PRD-0002).
+- **Depends on:** PRD-001 (workspace + `common` crate). **Depended on by:** PRD-003 (the
+  Registry consumes the resolved handle to scope registrations). The MVP resolver is otherwise
+  **standalone**. Build order: resolver (this PRD) before the Registry endpoints (PRD-003).
 - **Glossary:** [[Contributor]], [[Consumer]], [[API token]], [[Project]], [[Auth service]], [[Control plane]]
 - **ADRs:** ADR-0006 (flat-file tokens for MVP), ADR-0003
 
@@ -44,7 +44,7 @@ scope registrations. Consumer-side request auth is deferred — inference reques
 
 ### Resolver
 - `resolve_contributor(bearer) → handle | 401`, used by the agent-facing endpoints in
-  PRD-0002. On an unknown/removed token → `401`.
+  PRD-003. On an unknown/removed token → `401`.
 - Implemented as a small in-memory `Vec` with a **linear scan using constant-time equality**
   (`constant_time_eq`/`subtle` — accepted new dep), **not a `HashMap`**: the table is tiny
   (tens of entries), so O(n) is free and it avoids leaking token existence via timing. This
@@ -60,7 +60,7 @@ scope registrations. Consumer-side request auth is deferred — inference reques
 
 ---
 
-## Deferred target (post-MVP, returns first — ADR-0006)
+## Post-MVP — consumer auth & identity (returns first — ADR-0006)
 
 The original PRD scope, restored after the mesh is proven:
 
@@ -79,7 +79,7 @@ The original PRD scope, restored after the mesh is proven:
 ### Forward-auth endpoint (`GET /authz`, called by Traefik)
 - Validates an OIDC bearer/session **or** an `ri_live_` token. `200` + `X-IM-Consumer`,
   `X-IM-Project`, `X-IM-Auth-Method`; `401` on failure. Low-latency hashed-token lookup with
-  in-memory cache. Traefik strips client-supplied `X-IM-*` before this runs (PRD-0004).
+  in-memory cache. Traefik strips client-supplied `X-IM-*` before this runs (PRD-005).
 
 ### CLI
 - `im login` (device flow); `im token create|list|rotate|revoke`.

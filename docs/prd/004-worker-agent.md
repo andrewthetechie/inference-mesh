@@ -1,8 +1,8 @@
-# PRD-0001 — Worker Agent
+# PRD-004 — Worker Agent
 
 - **Status:** Draft
 - **Date:** 2026-05-31
-- **Depends on:** PRD-0002 (Registry & Routing APIs), PRD-0003 (flat-file token → handle)
+- **Depends on:** PRD-003 (Registry & Routing APIs), PRD-002 (flat-file token → handle); workspace + `common` types from PRD-001
 - **Glossary:** [[Worker agent]], [[Contributor]], [[Host]], [[Backend]], [[Backend type]], [[Model]], [[Health]]
 - **ADRs:** ADR-0002 (single-binary agent owns NetBird), ADR-0004 (brokered setup keys),
   ADR-0006 (flat-file token in place of OIDC for MVP)
@@ -47,7 +47,7 @@ sleeping laptops, residential NAT/dynamic IPs, and network interruptions.
   handle; the handle is **server-derived, never taken from config**. Store the token file
   `0600`; treat it as a secret.
 - **Deferred target:** `agent login` OIDC **device-code** flow against Authentik, token cache
-  (`0600` file or OS keychain) with refresh-on-expiry. Returns with the PRD-0003 target.
+  (`0600` file or OS keychain) with refresh-on-expiry. Returns with the PRD-002 *Post-MVP* section.
 
 ### Connect
 - On start, request enrollment from the Control plane; receive a one-time ephemeral NetBird

@@ -1,10 +1,11 @@
-# PRD-0005 — Ledger, Metrics & Attribution
+# PRD-008 — Ledger, Metrics & Attribution
 
 - **Status:** **Deferred (post-MVP)** — ADR-0006. The MVP records no usage and ships no
-  Prometheus/Grafana; the only table it needs (`routes`) is owned by PRD-0002 for MVP. The
-  full spec below (and its ADR-0005 write path) returns once the mesh + routing are proven.
+  Prometheus/Grafana; the only table it needs (`routes`) is owned by PRD-001 (Foundations) for
+  MVP. The full spec below (and its ADR-0005 write path) returns once the mesh + routing are
+  proven. (Renumbered from PRD-0005 per ADR-0007.)
 - **Date:** 2026-05-31
-- **Depends on:** consumed by PRD-0002, PRD-0003, PRD-0004 (they read/write this schema)
+- **Depends on:** consumed by PRD-002, PRD-003, PRD-005 (they read/write this schema)
 - **Glossary:** [[Ledger]], [[Contributor]], [[Consumer]], [[Host]], [[Backend]], [[Model]], [[Project]]
 - **ADRs:** ADR-0003 (Postgres authoritative ledger; Prometheus operational only),
   ADR-0005 (metering proxy writes the Ledger directly; durable async write path),
@@ -82,7 +83,8 @@ front because they shape column types, nullability, and the write path.
   last_used_at, revoked_at.
 - `routes` — contributor, host, backend name, **backend_type**, **model**, mesh_ip,
   mesh_port, healthy, last_seen_at, created_at. PK `(contributor, host, name)`. **(For MVP
-  this table is specified and owned by PRD-0002 — it is the one table the MVP ships.)**
+  this table is specified and owned by PRD-001 (Foundations) — it is the one table the MVP
+  ships; the Registry, PRD-003, consumes it.)**
 - `requests` (**the Ledger**) — append-only, no FKs:
   - `id` `uuid` PK (proxy-generated)
   - `ts` `timestamptz NOT NULL` — request **start** time (UTC)

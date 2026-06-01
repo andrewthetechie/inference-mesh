@@ -28,7 +28,7 @@ The **Control plane brokers setup keys**. Enrollment flow:
    tagging the peer to the Contributor via `auto_groups`.
 
    > **Amendment (2026-05-31): peers are persistent, not ephemeral.** The original decision
-   > set `ephemeral: true`. That conflicts with PRD-0001's first-class "sleeping laptops"
+   > set `ephemeral: true`. That conflicts with PRD-004's first-class "sleeping laptops"
    > requirement: NetBird reaps ephemeral peers after a short offline window, and the
    > single-use key is already consumed, forcing a re-enroll on every wake. Contributor
    > agents instead provision **persistent** peers and **persist their NetBird identity**
