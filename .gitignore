@@ -23,6 +23,7 @@ target
 context/
 .scratch/
 .sandcastle/
+.opencode/
 node_modules/
 package.json
 package-lock.json
