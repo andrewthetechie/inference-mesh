@@ -713,6 +713,7 @@ dependencies = [
  "axum",
  "netbird-embed",
  "reqwest",
+ "serde_json",
  "tokio",
  "tower",
 ]

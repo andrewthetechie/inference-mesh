@@ -1,3 +1,5 @@
 /target
 /compose/.env
 /captured.bin
+/compose/management.rendered.json
+/compose/machinekey/*.token

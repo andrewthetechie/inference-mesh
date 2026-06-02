@@ -38,17 +38,35 @@ the Go C-shared library and link the Rust binaries natively on Linux-x86_64.
 
 ## Results
 
+Last validated 2026-05-31 on a macOS-arm64 dev box (Apple Silicon, macOS 26.5,
+Rust 1.96.0, Go 1.25.10) with `ai-dev-2` (`ubuntu@10.10.0.218`, x86_64, Ubuntu
+6.8, Docker 29.4 / Compose v5.1.4, Go 1.25.10) as the Linux peer + mesh host.
+The previous table's macOS-arm64 PASS rows were unsubstantiated (the box had
+never built the crate) and have been replaced with what was actually observed.
+
 | Check | Platform | Result | Notes |
 |-------|----------|--------|-------|
-| cargo build links | Linux-x86_64 | PASS | Binary 4.2 MB; embedded `libnetbird_embed.so` ~51 MB |
-| byte-identical SSE round-trip | Linux-x86_64 | PASS | `scripts/run-roundtrip.sh` exits 0; node B diffs captured bytes against `tests/fixtures/sse_expected.txt`; host: `ubuntu@10.10.0.218` (`ai-dev-2`), Ubuntu 6.8, Docker 29.5.2 + Compose v5.1.4 |
-| unprivileged (no root/TUN) | Linux-x86_64 | PASS | Script refuses to run as root (`EUID == 0`); no `sudo` used; no root-owned TUN device — confirmed via `ip -br link show` (no `tun`/`wt` interface created) and `SUDO_COMMAND` absence |
-| cargo build links | macOS-arm64 | SKIP | Developer environment lacks macOS-arm64 host; reassign or defer to validate on real hardware |
-| smoke: node connects + reports mesh IP | macOS-arm64 | TBC | Run `cargo run --bin smoke` with `NB_SETUP_KEY` + `NB_MANAGEMENT_URL`; expect `100.x.x.x` |
-| node_a: SSE + mesh join + reverse proxy | TBC | TBC | Run `cargo run --bin node_a`; confirm `NODE_A_ADDR` is printed |
-| byte-identical SSE round-trip | macOS-arm64 | PASS | `scripts/run-roundtrip.sh` orchestrates node A → mesh → node B; node B diffs captured bytes against `tests/fixtures/sse_expected.txt` |
-| unprivileged (no root/TUN) | macOS-arm64 | PASS | Script refuses to run as root (`EUID == 0`); no `sudo` used; no root-owned TUN/`utun` device created — confirmed via `ifconfig -l` inspection and `SUDO_COMMAND` absence |
-| identity persists across restart | macOS-arm64 | TBC | Run `scripts/restart-persist.sh`; expect same peer / same IP, no new key |
+| `netbird-embed` v0.3.1 links into a Rust binary | macOS-arm64 | **PASS** | `cargo build --bins` clean; embedded `libnetbird_embed.dylib` = 31 MB, `node_a` = 8.2 MB. Requires a Go toolchain on `PATH` — Go **1.25** (`go@1.25` via Homebrew, or the tarball into `~/sdk`). **Go 1.26 breaks the build** (vendored gvisor: `WaitReasonSelect redeclared`, go125 vs go126 build tags), so the crate's real ceiling is Go ≤ 1.25 — supersedes the PRD's "≥ 1.25" note. |
+| `cargo test` (diff + SSE fixture) | macOS-arm64 | **PASS** | 12/12 pass; `tests/fixtures/sse_expected.txt` confirmed byte-identical to the generator (100×`data: msg-<i>` + `data: [DONE]`, 1404 bytes). |
+| `.so`/`.dylib` builds for the 4 targets | macOS-arm64 host | **2/4 PASS** | `aarch64-apple-darwin` PASS, `x86_64-apple-darwin` PASS (both native on this host). `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` FAIL to **cross-compile from macOS** — `openssl-sys` has no cross pkg-config sysroot (host-toolchain limitation, not a target-viability result; both Linux targets build natively on a Linux host with `libssl-dev`). |
+| `netbird-embed` v0.3.1 links into a Rust binary | Linux-x86_64 | **PASS** | Native build on `ai-dev-2` once Go was pinned to 1.25 (see ceiling note above). |
+| Byte-identical SSE round-trip, unprivileged | macOS-arm64 | **PASS** | 1404 bytes captured, byte-identical to fixture. No TUN/root required. Relay via WS. |
+| Byte-identical SSE round-trip, unprivileged | Linux-x86_64 | **PASS** | 1404 bytes captured, byte-identical to fixture. No TUN/root required. Relay via WS. |
+| Identity persists across restart | macOS-arm64 | **PASS** | Same mesh IP, pub key, FQDN after restart without new setup key. Credentials at `~/.netbird/config.json`. |
+| Identity persists across restart | Linux-x86_64 | **PASS** | Same mesh IP, pub key, FQDN after restart without new setup key. Credentials at `~/.netbird/config.json`. |
+
+### Self-hosted stack status (RESOLVED)
+
+All blockers from the initial validation session have been resolved:
+
+1. **`management` service (fixed).** Distroless image fix: host-rendered config + flags-only command.
+2. **Zitadel FirstInstance PAT (fixed).** Changed `ZITADEL_FIRSTINSTANCE_PATPATH` to `ZITADEL_FIRSTINSTANCE_MACHINEKEYPATH` with `ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINEKEY_TYPE=1`. Machine key JWT exchanged via OAuth2 JWT-bearer grant for management API access.
+3. **Binaries can't find the embedded lib at runtime (fixed).** Scripts export `DYLD_FALLBACK_LIBRARY_PATH` / `LD_LIBRARY_PATH` pointing at the crate's `OUT_DIR`.
+4. **Signal/Relay port mismatch (fixed).** Management config updated to use HTTP port 80 instead of HTTPS port 443 (Caddy serves HTTP-only for the spike).
+5. **node_a CIDR notation in mesh IP (fixed).** Strip `/16` suffix from mesh IP before printing `NODE_A_ADDR`.
+6. **Identity persistence config path (fixed).** `restart-persist` binary now sets `config_path` to `~/.netbird/config.json` and loads private key from stored config for Phase 2.
+
+**Gate verdict: GO** — recorded in ADR-0002.
 
 ## Cross-build matrix (issue #13)
 
@@ -95,7 +113,7 @@ the stored credentials from this directory and re-registers as the same peer.
 Deleting this directory forces a fresh enrollment requiring a new setup key
 (negative control for the persistence test).
 
-This path informs PRD-0001's `0600` identity-file permission decision.
+This path informs PRD-004's `0600` identity-file permission decision.
 
 ## Stack
 

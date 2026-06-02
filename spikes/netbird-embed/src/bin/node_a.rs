@@ -94,9 +94,10 @@ fn main() {
         std::thread::sleep(interval);
     };
 
-    let mesh_ip = status.ip;
+    let mesh_ip_raw = status.ip;
+    let mesh_ip = mesh_ip_raw.split('/').next().unwrap_or(&mesh_ip_raw);
     println!("\n--- Connected ---");
-    println!("Mesh IP: {}", mesh_ip);
+    println!("Mesh IP: {}", mesh_ip_raw);
 
     // 3. Start reverse proxy to expose SSE server on the mesh
     let mesh_port: u16 = 8080;

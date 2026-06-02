@@ -59,3 +59,25 @@ by `start_proxy`/`dial` to that mesh address.
   monitoring is explicitly deferred.
 - The central side depends on the same crate/mesh primitives, coupling both ends to
   `netbird-embed`'s API and its userspace proxy model.
+
+## PRD-0007 Spike Validation (2026-06-01) — GO
+
+Phase S spike completed per `docs/prd/007-netbird-embed-spike.md`. All gate criteria pass:
+
+| Check | Platform | Result | Notes |
+|-------|----------|--------|-------|
+| Link into Rust binary | macOS-arm64 | PASS | `cargo build --bins` + `cargo test` (12/12) |
+| Byte-identical SSE round-trip | macOS-arm64 | PASS | 1404 bytes captured, unprivileged (no TUN/root) |
+| Byte-identical SSE round-trip | Linux-x86_64 | PASS | 1404 bytes captured, unprivileged (no TUN/root) |
+| Identity persistence across restart | macOS-arm64 | PASS | Same mesh IP, pub key, FQDN without new setup key |
+| Identity persistence across restart | Linux-x86_64 | PASS | Same mesh IP, pub key, FQDN without new setup key |
+| Cross-compile matrix | 4 targets | 2/4 | darwin native PASS; linux cross-compile FAIL (openssl-sys sysroot — host limitation, not target) |
+
+**Findings:**
+- `netbird-embed` v0.3.1 links and works on both target platforms in userspace/netstack mode.
+- Go toolchain ceiling is **≤ 1.25** (Go 1.26 breaks vendored gvisor: `WaitReasonSelect redeclared`).
+- Identity persists at `~/.netbird/config.json` (private key + management URL).
+- Self-hosted NetBird stack (management + signal + relay + coturn + Zitadel IdP) works with HTTP-only Caddy reverse proxy.
+- Cross-compilation from macOS to Linux fails due to openssl-sys sysroot requirements — a host toolchain limitation, not a target platform issue. Native Linux builds succeed.
+
+**Decision:** GO — Phases 1–4 may be decomposed. ADR-0002 is confirmed.

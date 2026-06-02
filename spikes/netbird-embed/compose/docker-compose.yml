@@ -63,8 +63,19 @@ services:
       - ./.env
     volumes:
       - netbird_management:/var/lib/netbird
-      - ./management.json:/etc/netbird/management.json.tpl
-    command: ["/bin/sh", "-c", "envsubst '$$NETBIRD_DOMAIN,$$NETBIRD_RELAY_PROTO,$$NETBIRD_HTTPS_PORT,$$NETBIRD_RELAY_AUTH_SECRET,$$NETBIRD_HTTP_PROTOCOL,$$NETBIRD_AUTH_CLIENT_ID,$$NETBIRD_IDP_MGMT_CLIENT_ID,$$NETBIRD_IDP_MGMT_CLIENT_SECRET,$$NETBIRD_AUTH_CLIENT_ID_CLI' < /etc/netbird/management.json.tpl > /etc/netbird/management.json && netbird management --config /etc/netbird/management.json --log-file console --log-level info --single-account-mode-domain $$NETBIRD_DOMAIN --dns-domain netbird.selfhosted --idp-sign-key-refresh-enabled"]
+      # The management image is distroless: no shell and no `envsubst`, so the
+      # config template cannot be rendered inside the container. The runbook
+      # renders management.json on the host (scripts/render-management-config.sh)
+      # and we mount the concrete file here. The image ENTRYPOINT is already
+      # ["/go/bin/netbird-mgmt","management"], so `command:` only supplies flags.
+      - ./management.rendered.json:/etc/netbird/management.json:ro
+    command:
+      - --config=/etc/netbird/management.json
+      - --log-file=console
+      - --log-level=info
+      - --single-account-mode-domain=${NETBIRD_DOMAIN}
+      - --dns-domain=netbird.selfhosted
+      - --idp-sign-key-refresh-enabled
     logging:
       driver: "json-file"
       options:

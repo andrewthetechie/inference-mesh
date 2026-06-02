@@ -18,11 +18,29 @@ fn main() {
         "reconnect"
     };
 
+    let home = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    let data_dir = format!("{}/.netbird", home);
+    let _ = std::fs::create_dir_all(&data_dir);
+    let config_path = format!("{}/config.json", data_dir);
+
+    let private_key = if setup_key.is_none() {
+        let cfg = std::fs::read_to_string(&config_path).ok();
+        cfg.and_then(|s| {
+            serde_json::from_str::<serde_json::Value>(&s)
+                .ok()
+                .and_then(|v| v["PrivateKey"].as_str().map(String::from))
+        })
+    } else {
+        None
+    };
+
     let client = match Client::new(ClientOptions {
         setup_key,
         management_url: Some(management_url),
         device_name: Some(format!("persist-{}", std::process::id())),
         wireguard_port: Some(0),
+        config_path: Some(config_path),
+        private_key,
         ..Default::default()
     }) {
         Ok(c) => c,

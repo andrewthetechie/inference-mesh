@@ -7,6 +7,19 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
+# --- spike runtime fixes -------------------------------------------------------
+# 1) node_a/node_b read the fixture and write captured.bin via CWD-relative paths,
+#    so run from the project root regardless of where the script was invoked.
+cd "$PROJECT_DIR"
+# 2) netbird-embed's build.rs emits a link-search but no rpath/install_name, so the
+#    embedded Go c-shared lib is not found at runtime. Point the loader at OUT_DIR.
+NB_LIB_DIR="$(dirname "$(find "$PROJECT_DIR/target" -name 'libnetbird_embed.*' 2>/dev/null | head -1)")"
+if [[ -n "$NB_LIB_DIR" ]]; then
+  export DYLD_FALLBACK_LIBRARY_PATH="$NB_LIB_DIR:${DYLD_FALLBACK_LIBRARY_PATH:-}"
+  export LD_LIBRARY_PATH="$NB_LIB_DIR:${LD_LIBRARY_PATH:-}"
+fi
+# -----------------------------------------------------------------------------
+
 # ---------------------------------------------------------------------------
 # 1. Refuse to run as root
 # ---------------------------------------------------------------------------
