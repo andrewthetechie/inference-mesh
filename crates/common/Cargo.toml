@@ -1,6 +1,6 @@
 [package]
 name = "common"
-description = "Shared types for inference-mesh: route keys, ledger rows, registration payloads, auth headers"
+description = "Shared types for inference-mesh: route keys and registration/heartbeat payloads"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,6 @@ rust-version.workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-uuid = { workspace = true }
-chrono = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
