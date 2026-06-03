@@ -9,7 +9,6 @@ use tokio::net::TcpListener;
 #[allow(dead_code)] // TODO: remove when PRD-003 wires auth into handlers
 mod auth;
 mod http;
-#[allow(dead_code)] // consumed by handler in IM-19
 mod netbird;
 #[allow(dead_code)] // consumed by handler in IM-14
 mod registry;
@@ -115,10 +114,27 @@ async fn main() -> Result<()> {
                 "reaper spawned"
             );
 
+            let broker: Arc<dyn netbird::SetupKeyBroker> = match (
+                args.netbird_api_url,
+                args.netbird_token,
+                args.netbird_group,
+            ) {
+                (Some(api_url), Some(token), group) => {
+                    Arc::new(netbird::NetbirdBroker::new(api_url, token, group))
+                }
+                _ => {
+                    tracing::warn!(
+                        "NetBird config incomplete; using FakeBroker (suitable for testing only)"
+                    );
+                    Arc::new(netbird::FakeBroker::new("__no-netbird__".to_string()))
+                }
+            };
+
             let app_state = state::AppState {
                 pool: Some(pool),
                 token_store,
                 servable_ttl_secs: args.servable_ttl_secs,
+                broker,
             };
             let app = http::router(app_state);
             let listener = TcpListener::bind(&args.bind).await?;
