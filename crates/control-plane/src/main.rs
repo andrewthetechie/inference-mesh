@@ -9,6 +9,8 @@ use tokio::net::TcpListener;
 #[allow(dead_code)] // TODO: remove when PRD-003 wires auth into handlers
 mod auth;
 mod http;
+#[allow(dead_code)] // consumed by handler in IM-14
+mod registry;
 mod state;
 
 #[derive(Subcommand, Debug)]
