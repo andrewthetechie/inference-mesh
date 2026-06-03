@@ -9,7 +9,7 @@ use crate::netbird::SetupKeyBroker;
 #[derive(Clone)]
 #[allow(dead_code)] // fields consumed by handlers in IM-12..IM-19
 pub struct AppState {
-    pub pool: Option<PgPool>,
+    pub pool: PgPool,
     pub token_store: Arc<TokenStore>,
     pub servable_ttl_secs: u64,
     pub broker: Arc<dyn SetupKeyBroker>,

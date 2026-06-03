@@ -10,8 +10,7 @@ use crate::state::AppState;
 pub async fn get_routes(
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    let pool = state.pool.as_ref().expect("pool not initialized");
-    match crate::registry::repo::list_servable(pool, state.servable_ttl_secs).await {
+    match crate::registry::repo::list_servable(&state.pool, state.servable_ttl_secs).await {
         Ok(routes) => Json(routes).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -22,8 +21,7 @@ pub async fn get_route(
     Path(key): Path<common::route::RouteKey>,
     State(state): State<AppState>,
 ) -> Result<Json<crate::registry::repo::ServableRoute>, StatusCode> {
-    let pool = state.pool.as_ref().expect("pool not initialized");
-    match crate::registry::repo::get_servable_one(pool, &key, state.servable_ttl_secs).await {
+    match crate::registry::repo::get_servable_one(&state.pool, &key, state.servable_ttl_secs).await {
         Ok(Some(route)) => Ok(Json(route)),
         Ok(None) => Err(StatusCode::NOT_FOUND),
         Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
@@ -73,7 +71,7 @@ mod tests {
         let path = dir.path().join("tokens.toml");
         std::fs::write(&path, "[tokens]\n").unwrap();
         AppState {
-            pool: Some(pool),
+            pool,
             token_store: Arc::new(TokenStore::from_file(&path).unwrap()),
             servable_ttl_secs: 30,
             broker: Arc::new(crate::netbird::FakeBroker::new("sk-fake".to_string())),

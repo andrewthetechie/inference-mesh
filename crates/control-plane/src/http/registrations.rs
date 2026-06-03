@@ -13,12 +13,7 @@ pub async fn put_registrations(
     AuthedContributor(contributor): AuthedContributor,
     Json(payload): Json<common::registration::RegistrationPayload>,
 ) -> impl IntoResponse {
-    let pool = state
-        .pool
-        .as_ref()
-        .expect("pool should be initialized");
-
-    match replace_host_backends(pool, &contributor, &payload.host, &payload.backends).await {
+    match replace_host_backends(&state.pool, &contributor, &payload.host, &payload.backends).await {
         Ok(()) => Json(serde_json::json!({"ok": true})).into_response(),
         Err(RegistryError::DuplicateBackendName(name)) => (
             StatusCode::CONFLICT,
@@ -56,7 +51,7 @@ mod tests {
         format!("{}-{}", prefix, chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0))
     }
 
-    fn make_state(token: &str, handle: &str, pool: Option<PgPool>) -> AppState {
+    fn make_state(token: &str, handle: &str, pool: PgPool) -> AppState {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("tokens.toml");
         let mut file = std::fs::File::create(&path).unwrap();
@@ -106,7 +101,7 @@ mod tests {
         };
         let pool = pool().await;
         let contributor = unique_contributor("im14-reg");
-        let state = make_state("ri_test1", &contributor, Some(pool.clone()));
+        let state = make_state("ri_test1", &contributor, pool.clone());
         let app = router(state);
 
         let body = make_registration_body(
@@ -147,7 +142,7 @@ mod tests {
         };
         let pool = pool().await;
         // Token resolves to "aherrington"
-        let state = make_state("ri_test2", "aherrington", Some(pool.clone()));
+        let state = make_state("ri_test2", "aherrington", pool.clone());
         let app = router(state);
 
         let body = make_registration_body(
@@ -184,7 +179,7 @@ mod tests {
         };
         let pool = pool().await;
         let contributor = unique_contributor("im14-dup");
-        let state = make_state("ri_test3", &contributor, Some(pool.clone()));
+        let state = make_state("ri_test3", &contributor, pool.clone());
         let app = router(state);
 
         let body = make_registration_body(
@@ -224,7 +219,7 @@ mod tests {
         };
         let pool = pool().await;
         let contributor = unique_contributor("im14-multihost");
-        let state = make_state("ri_test4", &contributor, Some(pool.clone()));
+        let state = make_state("ri_test4", &contributor, pool.clone());
         let app = router(state);
 
         let body1 = make_registration_body(
@@ -267,7 +262,7 @@ mod tests {
             None => return,
         };
         let pool = pool().await;
-        let state = make_state("ri_test5", "alice", Some(pool));
+        let state = make_state("ri_test5", "alice", pool);
         let app = router(state);
 
         let body = r#"{"host":"h","backends":[]}"#;
@@ -288,7 +283,7 @@ mod tests {
             None => return,
         };
         let pool = pool().await;
-        let state = make_state("ri_test5", "alice", Some(pool));
+        let state = make_state("ri_test5", "alice", pool);
         let app = router(state);
 
         let body = r#"{"host":"h","backends":[]}"#;
@@ -311,7 +306,7 @@ mod tests {
         };
         let pool = pool().await;
         let contributor = unique_contributor("im14-empty");
-        let state = make_state("ri_test6", &contributor, Some(pool.clone()));
+        let state = make_state("ri_test6", &contributor, pool.clone());
         let app = router(state);
 
         // First register a backend
