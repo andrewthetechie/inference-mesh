@@ -4,7 +4,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use clap::Parser;
 
-#[allow(dead_code)]
+#[allow(dead_code)] // TODO: remove when PRD-003 wires auth into handlers
 mod auth;
 
 #[derive(Parser, Debug)]
@@ -47,6 +47,7 @@ async fn main() -> Result<()> {
     }
     tracing::info!("loaded {} contributor tokens", count);
 
+    // TODO: remove Arc / wire into auth middleware in PRD-003
     let token_store = Arc::new(token_store);
     let _ = &token_store;
 
