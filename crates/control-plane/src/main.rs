@@ -101,8 +101,13 @@ mod tests {
 
     #[test]
     fn test_tokens_file_env() {
+        let original = std::env::var("IM_TOKENS_FILE").ok();
         std::env::set_var("IM_TOKENS_FILE", "env-tokens.toml");
         let args = Args::try_parse_from(["control-plane"]).unwrap();
         assert_eq!(args.tokens_file, "env-tokens.toml");
+        match original {
+            Some(val) => std::env::set_var("IM_TOKENS_FILE", val),
+            None => std::env::remove_var("IM_TOKENS_FILE"),
+        }
     }
 }
