@@ -61,6 +61,7 @@ mod tests {
         AppState {
             pool,
             token_store: Arc::new(TokenStore::from_file(&path).unwrap()),
+            servable_ttl_secs: 30,
         }
     }
 

@@ -10,6 +10,7 @@ use crate::auth::TokenStore;
 pub struct AppState {
     pub pool: Option<PgPool>,
     pub token_store: Arc<TokenStore>,
+    pub servable_ttl_secs: u64,
 }
 
 impl FromRef<AppState> for Arc<TokenStore> {

@@ -40,6 +40,9 @@ struct Args {
     #[arg(long, env = "IM_TOKENS_FILE", default_value = "tokens.toml")]
     tokens_file: String,
 
+    #[arg(long, env = "IM_SERVABLE_TTL_SECS", default_value = "30")]
+    servable_ttl_secs: u64,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -86,6 +89,7 @@ async fn main() -> Result<()> {
             let app_state = state::AppState {
                 pool: Some(pool),
                 token_store,
+                servable_ttl_secs: args.servable_ttl_secs,
             };
             let app = http::router(app_state);
             let listener = TcpListener::bind(&args.bind).await?;
