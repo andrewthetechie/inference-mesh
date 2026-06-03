@@ -1,6 +1,7 @@
 use axum::extract::Path;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use axum::Json;
 
 use crate::state::AppState;
@@ -8,12 +9,12 @@ use crate::state::AppState;
 /// GET /routes — bulk list of all currently servable routes.
 pub async fn get_routes(
     State(state): State<AppState>,
-) -> Json<Vec<crate::registry::repo::ServableRoute>> {
+) -> impl IntoResponse {
     let pool = state.pool.as_ref().expect("pool not initialized");
-    let routes = crate::registry::repo::list_servable(pool, state.servable_ttl_secs)
-        .await
-        .expect("list_servable query");
-    Json(routes)
+    match crate::registry::repo::list_servable(pool, state.servable_ttl_secs).await {
+        Ok(routes) => Json(routes).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// GET /routes/{contributor}/{host}/{backend} — single-key servable route lookup.
@@ -22,12 +23,10 @@ pub async fn get_route(
     State(state): State<AppState>,
 ) -> Result<Json<crate::registry::repo::ServableRoute>, StatusCode> {
     let pool = state.pool.as_ref().expect("pool not initialized");
-    match crate::registry::repo::get_servable_one(pool, &key, state.servable_ttl_secs)
-        .await
-        .expect("get_servable_one query")
-    {
-        Some(route) => Ok(Json(route)),
-        None => Err(StatusCode::NOT_FOUND),
+    match crate::registry::repo::get_servable_one(pool, &key, state.servable_ttl_secs).await {
+        Ok(Some(route)) => Ok(Json(route)),
+        Ok(None) => Err(StatusCode::NOT_FOUND),
+        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
