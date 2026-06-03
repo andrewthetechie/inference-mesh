@@ -50,5 +50,21 @@ and Grafana.
 - [`docs/prd/`](docs/prd/) — MVP product requirements, one per workstream.
 - [`docs/plans/path-to-mvp.md`](docs/plans/path-to-mvp.md) — implementation order.
 
+## Local development
+
+Start a local Postgres instance:
+
+```bash
+docker compose up -d postgres
+```
+
+Then run the control plane:
+
+```bash
+cargo run -p control-plane
+```
+
+The service uses `DATABASE_URL` from `.env.example`. Copy it to `.env` and adjust if needed.
+
 > Status: pre-implementation. The architecture and MVP scope are defined; code has not been
 > written yet.
