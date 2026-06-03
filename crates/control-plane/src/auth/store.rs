@@ -8,7 +8,10 @@ use thiserror::Error;
 #[derive(Error, Debug)]
 pub enum TokenStoreError {
     #[error("IO error reading '{path}': {source}")]
-    Io { path: String, source: std::io::Error },
+    Io {
+        path: String,
+        source: std::io::Error,
+    },
 
     #[error("Parse error in '{path}': {reason}")]
     Parse { path: String, reason: String },
@@ -159,7 +162,10 @@ mod tests {
 
         let err = TokenStore::from_file(&path).unwrap_err();
         let msg = err.to_string();
-        assert!(msg.contains("Parse error"), "expected parse error for wrong shape: {msg}");
+        assert!(
+            msg.contains("Parse error"),
+            "expected parse error for wrong shape: {msg}"
+        );
     }
 
     #[test]
