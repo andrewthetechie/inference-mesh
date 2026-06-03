@@ -81,12 +81,14 @@ pub struct FakeBroker {
 }
 
 impl FakeBroker {
+    #[allow(dead_code)] // used by tests
     pub fn new(key: String) -> Self {
         Self {
             response: std::sync::Mutex::new(Ok(SetupKey { key })),
         }
     }
 
+    #[allow(dead_code)] // used by tests
     pub fn failing(error: BrokerError) -> Self {
         Self {
             response: std::sync::Mutex::new(Err(error)),

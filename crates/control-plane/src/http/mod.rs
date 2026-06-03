@@ -1,4 +1,5 @@
 pub mod auth;
+mod enroll;
 mod heartbeat;
 mod registrations;
 mod routes;
@@ -10,6 +11,7 @@ use crate::state::AppState;
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/enroll", post(enroll::post_enroll))
         .route("/routes", get(routes::get_routes))
         .route("/routes/{contributor}/{host}/{backend}", get(routes::get_route))
         .route("/registrations", put(registrations::put_registrations))

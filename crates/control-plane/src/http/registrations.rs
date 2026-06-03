@@ -67,6 +67,7 @@ mod tests {
             pool,
             token_store: Arc::new(TokenStore::from_file(&path).unwrap()),
             servable_ttl_secs: 30,
+            broker: Arc::new(crate::netbird::FakeBroker::new("sk-fake".to_string())),
         }
     }
 
