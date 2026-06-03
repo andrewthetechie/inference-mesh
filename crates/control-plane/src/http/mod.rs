@@ -1,11 +1,15 @@
 pub mod auth;
+mod registrations;
 
-use axum::{routing::get, Json, Router};
+use axum::{routing::get, routing::put, Json, Router};
 
 use crate::state::AppState;
 
-pub fn router(_state: AppState) -> Router {
-    Router::new().route("/healthz", get(healthz))
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/registrations", put(registrations::put_registrations))
+        .with_state(state)
 }
 
 async fn healthz() -> Json<serde_json::Value> {
