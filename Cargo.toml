@@ -53,6 +53,7 @@ argon2 = "0.5"
 rand = "0.8"
 uuid = { version = "1", features = ["v4", "serde"] }
 jsonwebtoken = "9"
+subtle = "2"
 
 # Metrics
 prometheus = { version = "0.13", features = ["process"] }
@@ -62,6 +63,9 @@ config = "0.14"
 
 # Time
 chrono = { version = "0.4", features = ["serde"] }
+
+# Testing
+tempfile = "3"
 
 # Internal crates
 common = { path = "crates/common" }

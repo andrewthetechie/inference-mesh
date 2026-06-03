@@ -1,5 +1,11 @@
-use anyhow::Result;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
 use clap::Parser;
+
+#[allow(dead_code)] // TODO: remove when PRD-003 wires auth into handlers
+mod auth;
 
 #[derive(Parser, Debug)]
 #[command(name = "control-plane", about = "inference-mesh control plane")]
@@ -10,8 +16,15 @@ struct Args {
     #[arg(long, env = "IM_BIND", default_value = "0.0.0.0:8080")]
     bind: String,
 
-    #[arg(long, env = "DATABASE_URL", default_value = "postgres://postgres:postgres@localhost:5432/inference_mesh")]
+    #[arg(
+        long,
+        env = "DATABASE_URL",
+        default_value = "postgres://postgres:postgres@localhost:5432/inference_mesh"
+    )]
     database_url: String,
+
+    #[arg(long, env = "IM_TOKENS_FILE", default_value = "tokens.toml")]
+    tokens_file: String,
 }
 
 #[tokio::main]
@@ -24,6 +37,19 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     tracing::info!("inference-mesh control-plane starting");
+
+    let token_store = auth::TokenStore::from_file(Path::new(&args.tokens_file))
+        .with_context(|| format!("loading tokens from '{}'", args.tokens_file))?;
+
+    let count = token_store.len();
+    if count == 0 {
+        tracing::warn!("loaded 0 contributor tokens; all agent auth will reject");
+    }
+    tracing::info!("loaded {} contributor tokens", count);
+
+    // TODO: remove Arc / wire into auth middleware in PRD-003
+    let token_store = Arc::new(token_store);
+    let _ = &token_store;
 
     use sqlx::postgres::PgPoolOptions;
 
@@ -40,6 +66,9 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static TOKENS_ENV_MUTEX: Mutex<()> = Mutex::new(());
 
     #[test]
     fn test_default_database_url_parsing() {
@@ -59,5 +88,32 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(args.database_url, "postgres://user:pass@host:5432/db");
+    }
+
+    #[test]
+    fn test_default_tokens_file() {
+        let _lock = TOKENS_ENV_MUTEX.lock().unwrap();
+        let args = Args::try_parse_from(["control-plane"]).unwrap();
+        assert_eq!(args.tokens_file, "tokens.toml");
+    }
+
+    #[test]
+    fn test_tokens_file_override() {
+        let args =
+            Args::try_parse_from(["control-plane", "--tokens-file", "my-tokens.toml"]).unwrap();
+        assert_eq!(args.tokens_file, "my-tokens.toml");
+    }
+
+    #[test]
+    fn test_tokens_file_env() {
+        let _lock = TOKENS_ENV_MUTEX.lock().unwrap();
+        let original = std::env::var("IM_TOKENS_FILE").ok();
+        std::env::set_var("IM_TOKENS_FILE", "env-tokens.toml");
+        let args = Args::try_parse_from(["control-plane"]).unwrap();
+        match original {
+            Some(val) => std::env::set_var("IM_TOKENS_FILE", val),
+            None => std::env::remove_var("IM_TOKENS_FILE"),
+        }
+        assert_eq!(args.tokens_file, "env-tokens.toml");
     }
 }
