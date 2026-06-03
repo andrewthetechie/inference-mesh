@@ -18,6 +18,9 @@ pub enum TokenStoreError {
 
     #[error("Token key '{key}' in '{path}' does not start with 'ri_'")]
     InvalidKey { path: String, key: String },
+
+    #[error("Token key '{key}' in '{path}' has an empty or whitespace-only handle")]
+    EmptyHandle { path: String, key: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,9 +53,15 @@ impl TokenStore {
         })?;
 
         let path_str = path.display().to_string();
-        for (key, _) in &config.tokens {
+        for (key, handle) in &config.tokens {
             if !key.starts_with("ri_") {
                 return Err(TokenStoreError::InvalidKey {
+                    path: path_str.clone(),
+                    key: key.clone(),
+                });
+            }
+            if handle.trim().is_empty() {
+                return Err(TokenStoreError::EmptyHandle {
                     path: path_str.clone(),
                     key: key.clone(),
                 });
@@ -215,6 +224,46 @@ mod tests {
         assert!(
             msg.contains("ri_"),
             "error should mention the required prefix: {msg}"
+        );
+    }
+
+    #[test]
+    fn from_file_rejects_empty_handle() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = write_toml(
+            &dir,
+            "tokens.toml",
+            r#"[tokens]
+"ri_valid" = "alice"
+"ri_empty" = ""
+"#,
+        );
+
+        let err = TokenStore::from_file(&path).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("ri_empty"),
+            "error should mention the offending key: {msg}"
+        );
+    }
+
+    #[test]
+    fn from_file_rejects_whitespace_only_handle() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = write_toml(
+            &dir,
+            "tokens.toml",
+            r#"[tokens]
+"ri_valid" = "alice"
+"ri_ws" = "   "
+"#,
+        );
+
+        let err = TokenStore::from_file(&path).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("ri_ws"),
+            "error should mention the offending key: {msg}"
         );
     }
 }
