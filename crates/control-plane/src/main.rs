@@ -1,4 +1,7 @@
-use anyhow::Result;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
 use clap::Parser;
 
 #[allow(dead_code)]
@@ -19,6 +22,9 @@ struct Args {
         default_value = "postgres://postgres:postgres@localhost:5432/inference_mesh"
     )]
     database_url: String,
+
+    #[arg(long, env = "IM_TOKENS_FILE", default_value = "tokens.toml")]
+    tokens_file: String,
 }
 
 #[tokio::main]
@@ -31,6 +37,18 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     tracing::info!("inference-mesh control-plane starting");
+
+    let token_store = auth::TokenStore::from_file(Path::new(&args.tokens_file))
+        .with_context(|| format!("loading tokens from '{}'", args.tokens_file))?;
+
+    let count = token_store.len();
+    if count == 0 {
+        tracing::warn!("loaded 0 contributor tokens; all agent auth will reject");
+    }
+    tracing::info!("loaded {} contributor tokens", count);
+
+    let token_store = Arc::new(token_store);
+    let _ = &token_store;
 
     use sqlx::postgres::PgPoolOptions;
 
@@ -66,5 +84,25 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(args.database_url, "postgres://user:pass@host:5432/db");
+    }
+
+    #[test]
+    fn test_default_tokens_file() {
+        let args = Args::try_parse_from(["control-plane"]).unwrap();
+        assert_eq!(args.tokens_file, "tokens.toml");
+    }
+
+    #[test]
+    fn test_tokens_file_override() {
+        let args = Args::try_parse_from(["control-plane", "--tokens-file", "my-tokens.toml"])
+            .unwrap();
+        assert_eq!(args.tokens_file, "my-tokens.toml");
+    }
+
+    #[test]
+    fn test_tokens_file_env() {
+        std::env::set_var("IM_TOKENS_FILE", "env-tokens.toml");
+        let args = Args::try_parse_from(["control-plane"]).unwrap();
+        assert_eq!(args.tokens_file, "env-tokens.toml");
     }
 }
