@@ -1,0 +1,218 @@
+use std::time::Duration;
+
+use sqlx::PgPool;
+
+/// Hard-deletes routes whose `last_seen_at` is older than the grace window,
+/// or whose `last_seen_at IS NULL` and `created_at` is older than the grace window.
+/// Returns the number of deleted rows.
+pub async fn reap_expired(pool: &PgPool, grace: Duration) -> Result<u64, sqlx::Error> {
+    let secs = grace.as_secs() as i64;
+    let result = sqlx::query(
+        r#"DELETE FROM routes
+           WHERE (last_seen_at IS NOT NULL AND last_seen_at < now() - (interval '1 second' * $1))
+              OR (last_seen_at IS NULL AND created_at < now() - (interval '1 second' * $1))"#,
+    )
+    .bind(secs)
+    .execute(pool)
+    .await?;
+
+    Ok(result.rows_affected())
+}
+
+/// Spawns a background task that runs `reap_expired` on the given interval.
+pub fn spawn_reaper(pool: PgPool, interval: Duration, grace: Duration) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        // Consume the first immediate tick so we don't fire at spawn time.
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            match reap_expired(&pool, grace).await {
+                Ok(0) => {
+                    tracing::debug!("reaper: no expired routes");
+                }
+                Ok(n) => {
+                    tracing::info!(reaped = n, "reaper deleted expired routes");
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "reaper: reap_expired failed");
+                }
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use sqlx::PgPool;
+
+    use super::reap_expired;
+
+    fn db_url() -> Option<String> {
+        std::env::var("DATABASE_URL").ok()
+    }
+
+    async fn pool() -> PgPool {
+        PgPool::connect(db_url().as_ref().expect("DATABASE_URL not set").as_str())
+            .await
+            .expect("connect")
+    }
+
+    fn unique_contributor(prefix: &str) -> String {
+        format!("{}-{}", prefix, chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0))
+    }
+
+    #[tokio::test]
+    async fn reap_expired_deletes_old_last_seen_keeps_fresh() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im17-reap");
+        let host = "test-host-reap";
+
+        // Insert an old row (last_seen_at = 10 minutes ago).
+        sqlx::query(
+            r#"INSERT INTO routes (contributor, host, name, backend_type, model, mesh_ip, mesh_port, healthy, last_seen_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, true, now() - interval '10 minutes')"#,
+        )
+        .bind(&contributor)
+        .bind(host)
+        .bind("old-backend")
+        .bind("llamacpp")
+        .bind("qwen2.5-7b")
+        .bind("100.64.0.2")
+        .bind(8081i32)
+        .execute(&pool)
+        .await
+        .expect("insert old");
+
+        // Insert a fresh row (last_seen_at = now).
+        sqlx::query(
+            r#"INSERT INTO routes (contributor, host, name, backend_type, model, mesh_ip, mesh_port, healthy, last_seen_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, true, now())"#,
+        )
+        .bind(&contributor)
+        .bind(host)
+        .bind("fresh-backend")
+        .bind("llamacpp")
+        .bind("qwen2.5-7b")
+        .bind("100.64.0.3")
+        .bind(8082i32)
+        .execute(&pool)
+        .await
+        .expect("insert fresh");
+
+        let deleted = reap_expired(&pool, std::time::Duration::from_secs(300))
+            .await
+            .expect("reap_expired");
+
+        assert_eq!(deleted, 1, "should have deleted exactly 1 expired row");
+
+        // Verify fresh row remains.
+        let count: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM routes WHERE contributor = $1 AND host = $2",
+        )
+        .bind(&contributor)
+        .bind(host)
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+        assert_eq!(count.0, 1, "fresh row should remain");
+
+        let name: (String,) = sqlx::query_as(
+            "SELECT name FROM routes WHERE contributor = $1 AND host = $2",
+        )
+        .bind(&contributor)
+        .bind(host)
+        .fetch_one(&pool)
+        .await
+        .expect("fetch name");
+        assert_eq!(name.0, "fresh-backend");
+
+        // Cleanup.
+        sqlx::query("DELETE FROM routes WHERE contributor = $1")
+            .bind(&contributor)
+            .execute(&pool)
+            .await
+            .ok();
+    }
+
+    #[tokio::test]
+    async fn reap_expired_deletes_null_last_seen_old_created_at() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im17-reap-null");
+        let host = "test-host-reap-null";
+
+        // Insert a row with last_seen_at IS NULL and old created_at.
+        sqlx::query(
+            r#"INSERT INTO routes (contributor, host, name, backend_type, model, mesh_ip, mesh_port, healthy, last_seen_at, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, true, NULL, now() - interval '10 minutes')"#,
+        )
+        .bind(&contributor)
+        .bind(host)
+        .bind("no-heartbeat-backend")
+        .bind("vllm")
+        .bind("llama3-8b")
+        .bind("100.64.0.4")
+        .bind(9090i32)
+        .execute(&pool)
+        .await
+        .expect("insert null last_seen");
+
+        // Insert a row with last_seen_at IS NULL but fresh created_at.
+        sqlx::query(
+            r#"INSERT INTO routes (contributor, host, name, backend_type, model, mesh_ip, mesh_port, healthy, last_seen_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, true, NULL)"#,
+        )
+        .bind(&contributor)
+        .bind(host)
+        .bind("fresh-no-heartbeat")
+        .bind("vllm")
+        .bind("llama3-8b")
+        .bind("100.64.0.5")
+        .bind(9091i32)
+        .execute(&pool)
+        .await
+        .expect("insert fresh null last_seen");
+
+        let deleted = reap_expired(&pool, std::time::Duration::from_secs(300))
+            .await
+            .expect("reap_expired");
+
+        assert_eq!(deleted, 1, "should have deleted exactly 1 expired row with null last_seen");
+
+        // Verify fresh row remains.
+        let count: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM routes WHERE contributor = $1 AND host = $2",
+        )
+        .bind(&contributor)
+        .bind(host)
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+        assert_eq!(count.0, 1, "fresh null-last_seen row should remain");
+
+        let name: (String,) = sqlx::query_as(
+            "SELECT name FROM routes WHERE contributor = $1 AND host = $2",
+        )
+        .bind(&contributor)
+        .bind(host)
+        .fetch_one(&pool)
+        .await
+        .expect("fetch name");
+        assert_eq!(name.0, "fresh-no-heartbeat");
+
+        // Cleanup.
+        sqlx::query("DELETE FROM routes WHERE contributor = $1")
+            .bind(&contributor)
+            .execute(&pool)
+            .await
+            .ok();
+    }
+}
