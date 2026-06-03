@@ -78,9 +78,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --package control-plane
       - name: Apply migrations (fresh DB)
-        run: cargo run --package control-plane
+        run: cargo run --package control-plane -- migrate
       - name: Re-run migrations (idempotent)
-        run: cargo run --package control-plane
+        run: cargo run --package control-plane -- migrate
       - name: Assert routes table exists
         run: psql "$DATABASE_URL" -c '\d routes'
 

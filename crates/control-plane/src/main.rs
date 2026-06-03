@@ -2,10 +2,22 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use clap::Parser;
+use axum::serve;
+use clap::{Parser, Subcommand};
+use tokio::net::TcpListener;
 
 #[allow(dead_code)] // TODO: remove when PRD-003 wires auth into handlers
 mod auth;
+mod http;
+mod state;
+
+#[derive(Subcommand, Debug)]
+enum Commands {
+    /// Start the HTTP server (default when no subcommand given)
+    Serve,
+    /// Apply database migrations and exit
+    Migrate,
+}
 
 #[derive(Parser, Debug)]
 #[command(name = "control-plane", about = "inference-mesh control plane")]
@@ -25,6 +37,9 @@ struct Args {
 
     #[arg(long, env = "IM_TOKENS_FILE", default_value = "tokens.toml")]
     tokens_file: String,
+
+    #[command(subcommand)]
+    command: Option<Commands>,
 }
 
 #[tokio::main]
@@ -35,6 +50,7 @@ async fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
+    let command = args.command.unwrap_or(Commands::Serve);
 
     tracing::info!("inference-mesh control-plane starting");
 
@@ -47,9 +63,7 @@ async fn main() -> Result<()> {
     }
     tracing::info!("loaded {} contributor tokens", count);
 
-    // TODO: remove Arc / wire into auth middleware in PRD-003
     let token_store = Arc::new(token_store);
-    let _ = &token_store;
 
     use sqlx::postgres::PgPoolOptions;
 
@@ -61,6 +75,22 @@ async fn main() -> Result<()> {
 
     sqlx::migrate!("./migrations").run(&pool).await?;
     tracing::info!("migrations applied");
+
+    match command {
+        Commands::Migrate => {
+            tracing::info!("migrate complete, exiting");
+        }
+        Commands::Serve => {
+            let app_state = state::AppState {
+                pool,
+                token_store,
+            };
+            let app = http::router(app_state);
+            let listener = TcpListener::bind(&args.bind).await?;
+            tracing::info!("serving on {}", args.bind);
+            serve(listener, app).await?;
+        }
+    }
 
     Ok(())
 }
@@ -117,5 +147,25 @@ mod tests {
             None => std::env::remove_var("IM_TOKENS_FILE"),
         }
         assert_eq!(args.tokens_file, "env-tokens.toml");
+    }
+
+    #[test]
+    fn test_subcommand_migrate() {
+        let args = Args::try_parse_from(["control-plane", "migrate"]).unwrap();
+        assert!(matches!(args.command, Some(Commands::Migrate)));
+    }
+
+    #[test]
+    fn test_subcommand_serve() {
+        let args = Args::try_parse_from(["control-plane", "serve"]).unwrap();
+        assert!(matches!(args.command, Some(Commands::Serve)));
+    }
+
+    #[test]
+    fn test_default_subcommand_is_serve() {
+        let args = Args::try_parse_from(["control-plane"]).unwrap();
+        assert!(args.command.is_none());
+        let command = args.command.unwrap_or(Commands::Serve);
+        assert!(matches!(command, Commands::Serve));
     }
 }
