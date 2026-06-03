@@ -1,5 +1,6 @@
 use thiserror::Error;
 
+pub mod reaper;
 pub mod repo;
 
 #[derive(Error, Debug)]

@@ -43,6 +43,12 @@ struct Args {
     #[arg(long, env = "IM_SERVABLE_TTL_SECS", default_value = "30")]
     servable_ttl_secs: u64,
 
+    #[arg(long, env = "IM_REAPER_INTERVAL_SECS", default_value = "10")]
+    reaper_interval_secs: u64,
+
+    #[arg(long, env = "IM_REAPER_GRACE_SECS", default_value = "300")]
+    reaper_grace_secs: u64,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -86,6 +92,18 @@ async fn main() -> Result<()> {
             tracing::info!("migrate complete, exiting");
         }
         Commands::Serve => {
+            let reaper_pool = pool.clone();
+            registry::reaper::spawn_reaper(
+                reaper_pool,
+                std::time::Duration::from_secs(args.reaper_interval_secs),
+                std::time::Duration::from_secs(args.reaper_grace_secs),
+            );
+            tracing::info!(
+                reaper_interval_secs = args.reaper_interval_secs,
+                reaper_grace_secs = args.reaper_grace_secs,
+                "reaper spawned"
+            );
+
             let app_state = state::AppState {
                 pool: Some(pool),
                 token_store,
