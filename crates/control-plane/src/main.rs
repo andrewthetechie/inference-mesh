@@ -1,6 +1,9 @@
 use anyhow::Result;
 use clap::Parser;
 
+#[allow(dead_code)]
+mod auth;
+
 #[derive(Parser, Debug)]
 #[command(name = "control-plane", about = "inference-mesh control plane")]
 struct Args {

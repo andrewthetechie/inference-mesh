@@ -34,6 +34,9 @@ rand = { workspace = true }
 jsonwebtoken = { workspace = true }
 prometheus = { workspace = true }
 reqwest = { workspace = true }
+toml = { workspace = true }
+subtle = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+tempfile = "3"
