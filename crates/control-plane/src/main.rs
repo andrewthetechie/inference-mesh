@@ -10,7 +10,11 @@ struct Args {
     #[arg(long, env = "IM_BIND", default_value = "0.0.0.0:8080")]
     bind: String,
 
-    #[arg(long, env = "DATABASE_URL", default_value = "postgres://postgres:postgres@localhost:5432/inference_mesh")]
+    #[arg(
+        long,
+        env = "DATABASE_URL",
+        default_value = "postgres://postgres:postgres@localhost:5432/inference_mesh"
+    )]
     database_url: String,
 }
 

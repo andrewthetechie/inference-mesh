@@ -83,7 +83,8 @@ mod tests {
         };
 
         let json = serde_json::to_string(&original).expect("should serialize");
-        let deserialized: RegistrationPayload = serde_json::from_str(&json).expect("should deserialize");
+        let deserialized: RegistrationPayload =
+            serde_json::from_str(&json).expect("should deserialize");
 
         assert_eq!(original, deserialized);
     }
@@ -99,7 +100,8 @@ mod tests {
         };
 
         let json = serde_json::to_string(&original).expect("should serialize");
-        let deserialized: HeartbeatPayload = serde_json::from_str(&json).expect("should deserialize");
+        let deserialized: HeartbeatPayload =
+            serde_json::from_str(&json).expect("should deserialize");
 
         assert_eq!(original, deserialized);
     }
