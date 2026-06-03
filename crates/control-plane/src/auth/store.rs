@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Deref;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -25,6 +26,26 @@ pub enum TokenStoreError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contributor(pub String);
+
+impl std::fmt::Display for Contributor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl AsRef<str> for Contributor {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Deref for Contributor {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct TokenConfig {
