@@ -67,6 +67,10 @@ impl TokenStore {
         self.entries.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub fn resolve(&self, bearer: &str) -> Option<Contributor> {
         let bearer_bytes = bearer.as_bytes();
         let mut matched_handle: Option<String> = None;

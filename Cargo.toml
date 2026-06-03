@@ -64,6 +64,9 @@ config = "0.14"
 # Time
 chrono = { version = "0.4", features = ["serde"] }
 
+# Testing
+tempfile = "3"
+
 # Internal crates
 common = { path = "crates/common" }
 
