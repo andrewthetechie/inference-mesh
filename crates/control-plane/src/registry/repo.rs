@@ -87,6 +87,8 @@ pub async fn apply_heartbeat(
     host: &str,
     backends: &[common::registration::BackendHealth],
 ) -> Result<(), RegistryError> {
+    let mut tx = pool.begin().await?;
+
     for b in backends {
         sqlx::query(
             r#"UPDATE routes SET healthy = $1, last_seen_at = now()
@@ -96,9 +98,11 @@ pub async fn apply_heartbeat(
         .bind(contributor)
         .bind(host)
         .bind(&b.name)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     }
+
+    tx.commit().await?;
     Ok(())
 }
 
@@ -646,6 +650,151 @@ mod tests {
         sqlx::query("DELETE FROM routes WHERE contributor = $1 OR contributor = $2")
             .bind(&contributor1)
             .bind(&contributor2)
+            .execute(&pool)
+            .await
+            .ok();
+    }
+
+    #[tokio::test]
+    async fn heartbeat_atomicity_partial_failure_rolls_back_all_updates() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im15-hb-atomic");
+        let host = "test-host-hb-atomic";
+
+        // Register two backends.
+        let backends = vec![
+            common::registration::Backend {
+                name: "backend-a".into(),
+                backend_type: common::registration::BackendType::Llamacpp,
+                model: "qwen2.5-7b".into(),
+                mesh_ip: "100.64.0.2".into(),
+                mesh_port: 8081,
+            },
+            common::registration::Backend {
+                name: "backend-b".into(),
+                backend_type: common::registration::BackendType::Vllm,
+                model: "llama3-8b".into(),
+                mesh_ip: "100.64.0.3".into(),
+                mesh_port: 9090,
+            },
+        ];
+        replace_host_backends(&pool, &contributor, host, &backends)
+            .await
+            .expect("register");
+
+        // Heartbeat both backends to establish a baseline.
+        let hb = vec![
+            common::registration::BackendHealth {
+                name: "backend-a".into(),
+                healthy: true,
+            },
+            common::registration::BackendHealth {
+                name: "backend-b".into(),
+                healthy: true,
+            },
+        ];
+        super::apply_heartbeat(&pool, &contributor, host, &hb)
+            .await
+            .expect("initial heartbeat");
+
+        // Record state before the failing heartbeat.
+        let before: Vec<(String, bool, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+            "SELECT name, healthy, last_seen_at FROM routes WHERE contributor = $1 AND host = $2 ORDER BY name",
+        )
+        .bind(&contributor)
+        .bind(host)
+        .fetch_all(&pool)
+        .await
+        .expect("fetch before");
+
+        assert_eq!(before.len(), 2);
+        let ts_a = before[0].2.expect("backend-a last_seen_at");
+        let ts_b = before[1].2.expect("backend-b last_seen_at");
+
+        // Small sleep so a successful update would produce a newer timestamp.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        // Create a trigger that raises an error when backend-b is updated.
+        sqlx::query(
+            r#"CREATE OR REPLACE FUNCTION fail_backend_b_update()
+               RETURNS trigger AS $$
+               BEGIN
+                   IF NEW.name = 'backend-b' THEN
+                       RAISE EXCEPTION 'simulated failure for backend-b';
+                   END IF;
+                   RETURN NEW;
+               END;
+               $$ LANGUAGE plpgsql"#,
+        )
+        .execute(&pool)
+        .await
+        .expect("create trigger function");
+
+        sqlx::query(
+            "CREATE TRIGGER trg_fail_backend_b BEFORE UPDATE ON routes FOR EACH ROW EXECUTE FUNCTION fail_backend_b_update()",
+        )
+        .execute(&pool)
+        .await
+        .expect("create trigger");
+
+        // Heartbeat should fail because backend-b's UPDATE triggers an error.
+        let hb_fail = vec![
+            common::registration::BackendHealth {
+                name: "backend-a".into(),
+                healthy: true,
+            },
+            common::registration::BackendHealth {
+                name: "backend-b".into(),
+                healthy: true,
+            },
+        ];
+        let result = super::apply_heartbeat(&pool, &contributor, host, &hb_fail).await;
+        assert!(result.is_err(), "heartbeat should fail due to trigger");
+
+        // Drop the trigger so subsequent queries work.
+        sqlx::query("DROP TRIGGER IF EXISTS trg_fail_backend_b ON routes")
+            .execute(&pool)
+            .await
+            .ok();
+        sqlx::query("DROP FUNCTION IF EXISTS fail_backend_b_update()")
+            .execute(&pool)
+            .await
+            .ok();
+
+        // Verify neither backend's row changed (transaction rolled back).
+        let after: Vec<(String, bool, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+            "SELECT name, healthy, last_seen_at FROM routes WHERE contributor = $1 AND host = $2 ORDER BY name",
+        )
+        .bind(&contributor)
+        .bind(host)
+        .fetch_all(&pool)
+        .await
+        .expect("fetch after");
+
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0].0, "backend-a");
+        assert_eq!(after[1].0, "backend-b");
+
+        // backend-a should NOT have been updated (timestamp unchanged).
+        let after_ts_a = after[0].2.expect("backend-a last_seen_at after");
+        assert_eq!(
+            after_ts_a, ts_a,
+            "backend-a should not have been updated — transaction must have rolled back"
+        );
+
+        // backend-b should NOT have been updated either.
+        let after_ts_b = after[1].2.expect("backend-b last_seen_at after");
+        assert_eq!(
+            after_ts_b, ts_b,
+            "backend-b should not have been updated"
+        );
+
+        sqlx::query("DELETE FROM routes WHERE contributor = $1")
+            .bind(&contributor)
             .execute(&pool)
             .await
             .ok();
