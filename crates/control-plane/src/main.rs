@@ -82,7 +82,7 @@ async fn main() -> Result<()> {
         }
         Commands::Serve => {
             let app_state = state::AppState {
-                pool,
+                pool: Some(pool),
                 token_store,
             };
             let app = http::router(app_state);
