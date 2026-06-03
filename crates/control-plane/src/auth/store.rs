@@ -15,6 +15,9 @@ pub enum TokenStoreError {
 
     #[error("Parse error in '{path}': {reason}")]
     Parse { path: String, reason: String },
+
+    #[error("Token key '{key}' in '{path}' does not start with 'ri_'")]
+    InvalidKey { path: String, key: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +48,16 @@ impl TokenStore {
             path: path.display().to_string(),
             reason: e.to_string(),
         })?;
+
+        let path_str = path.display().to_string();
+        for (key, _) in &config.tokens {
+            if !key.starts_with("ri_") {
+                return Err(TokenStoreError::InvalidKey {
+                    path: path_str.clone(),
+                    key: key.clone(),
+                });
+            }
+        }
 
         let entries: Vec<(String, String)> = config.tokens.into_iter().collect();
         Ok(TokenStore { entries })
@@ -175,5 +188,29 @@ mod tests {
 
         let store = TokenStore::from_file(&path).unwrap();
         assert_eq!(store.len(), 0);
+    }
+
+    #[test]
+    fn from_file_rejects_non_ri_prefix() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = write_toml(
+            &dir,
+            "tokens.toml",
+            r#"[tokens]
+"ri_valid" = "alice"
+"bad_key" = "bob"
+"#,
+        );
+
+        let err = TokenStore::from_file(&path).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("bad_key"),
+            "error should mention the invalid key: {msg}"
+        );
+        assert!(
+            msg.contains("ri_"),
+            "error should mention the required prefix: {msg}"
+        );
     }
 }
