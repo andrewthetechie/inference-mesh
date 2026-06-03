@@ -4,6 +4,27 @@ use sqlx::PgPool;
 
 use crate::registry::RegistryError;
 
+pub async fn apply_heartbeat(
+    pool: &PgPool,
+    contributor: &str,
+    host: &str,
+    backends: &[common::registration::BackendHealth],
+) -> Result<(), RegistryError> {
+    for b in backends {
+        sqlx::query(
+            r#"UPDATE routes SET healthy = $1, last_seen_at = now()
+               WHERE contributor = $2 AND host = $3 AND name = $4"#,
+        )
+        .bind(b.healthy)
+        .bind(contributor)
+        .bind(host)
+        .bind(&b.name)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
 pub async fn replace_host_backends(
     pool: &PgPool,
     contributor: &str,
@@ -405,6 +426,149 @@ mod tests {
 
         sqlx::query("DELETE FROM routes WHERE contributor = $1")
             .bind(&contributor)
+            .execute(&pool)
+            .await
+            .ok();
+    }
+
+    #[tokio::test]
+    async fn heartbeat_updates_healthy_and_last_seen() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im15-hb");
+        let host = "test-host-hb";
+
+        // Register a backend first.
+        let backends = vec![common::registration::Backend {
+            name: "backend-a".into(),
+            backend_type: common::registration::BackendType::Llamacpp,
+            model: "qwen2.5-7b".into(),
+            mesh_ip: "100.64.0.2".into(),
+            mesh_port: 8081,
+        }];
+        replace_host_backends(&pool, &contributor, host, &backends)
+            .await
+            .expect("register");
+
+        let before_ts: chrono::DateTime<chrono::Utc> = chrono::Utc::now();
+
+        // Heartbeat with healthy=true.
+        let hb = vec![common::registration::BackendHealth {
+            name: "backend-a".into(),
+            healthy: true,
+        }];
+        super::apply_heartbeat(&pool, &contributor, host, &hb)
+            .await
+            .expect("heartbeat");
+
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let row: (bool, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as(
+            "SELECT healthy, last_seen_at FROM routes WHERE contributor = $1 AND host = $2 AND name = $3",
+        )
+        .bind(&contributor)
+        .bind(host)
+        .bind("backend-a")
+        .fetch_one(&pool)
+        .await
+        .expect("fetch");
+
+        assert!(row.0, "healthy should be true");
+        let actual_ts = row.1.expect("last_seen_at should be set");
+        assert!(actual_ts >= before_ts, "last_seen_at should have advanced");
+
+        // Heartbeat an unknown backend name — should be a no-op (no row created).
+        let hb_unknown = vec![common::registration::BackendHealth {
+            name: "unknown-backend".into(),
+            healthy: true,
+        }];
+        super::apply_heartbeat(&pool, &contributor, host, &hb_unknown)
+            .await
+            .expect("heartbeat unknown");
+
+        let count: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM routes WHERE contributor = $1 AND host = $2 AND name = $3",
+        )
+        .bind(&contributor)
+        .bind(host)
+        .bind("unknown-backend")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+        assert_eq!(count.0, 0, "unknown backend should not create a row");
+
+        sqlx::query("DELETE FROM routes WHERE contributor = $1")
+            .bind(&contributor)
+            .execute(&pool)
+            .await
+            .ok();
+    }
+
+    #[tokio::test]
+    async fn heartbeat_only_affects_authed_contributor() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor1 = unique_contributor("im15-hb1");
+        let contributor2 = unique_contributor("im15-hb2");
+        let host = "shared-host-hb";
+
+        // Both contributors register the same backend name on the same host.
+        let backends = vec![common::registration::Backend {
+            name: "backend-a".into(),
+            backend_type: common::registration::BackendType::Llamacpp,
+            model: "qwen2.5-7b".into(),
+            mesh_ip: "100.64.0.2".into(),
+            mesh_port: 8081,
+        }];
+        replace_host_backends(&pool, &contributor1, host, &backends)
+            .await
+            .expect("register c1");
+        replace_host_backends(&pool, &contributor2, host, &backends)
+            .await
+            .expect("register c2");
+
+        // Initially both are unhealthy (registration sets healthy=false).
+        let hb = vec![common::registration::BackendHealth {
+            name: "backend-a".into(),
+            healthy: true,
+        }];
+        super::apply_heartbeat(&pool, &contributor1, host, &hb)
+            .await
+            .expect("heartbeat c1");
+
+        // contributor1's row should be healthy.
+        let row1: (bool,) = sqlx::query_as(
+            "SELECT healthy FROM routes WHERE contributor = $1 AND host = $2 AND name = $3",
+        )
+        .bind(&contributor1)
+        .bind(host)
+        .bind("backend-a")
+        .fetch_one(&pool)
+        .await
+        .expect("fetch c1");
+        assert!(row1.0, "c1 should be healthy");
+
+        // contributor2's row should still be unhealthy.
+        let row2: (bool,) = sqlx::query_as(
+            "SELECT healthy FROM routes WHERE contributor = $1 AND host = $2 AND name = $3",
+        )
+        .bind(&contributor2)
+        .bind(host)
+        .bind("backend-a")
+        .fetch_one(&pool)
+        .await
+        .expect("fetch c2");
+        assert!(!row2.0, "c2 should still be unhealthy");
+
+        sqlx::query("DELETE FROM routes WHERE contributor = $1 OR contributor = $2")
+            .bind(&contributor1)
+            .bind(&contributor2)
             .execute(&pool)
             .await
             .ok();

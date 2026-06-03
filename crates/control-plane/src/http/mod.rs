@@ -1,7 +1,8 @@
 pub mod auth;
+mod heartbeat;
 mod registrations;
 
-use axum::{routing::get, routing::put, Json, Router};
+use axum::{routing::get, routing::post, routing::put, Json, Router};
 
 use crate::state::AppState;
 
@@ -9,6 +10,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/registrations", put(registrations::put_registrations))
+        .route("/heartbeat", post(heartbeat::post_heartbeat))
         .with_state(state)
 }
 
