@@ -58,7 +58,9 @@ async fn main() -> Result<()> {
         .connect(&args.database_url)
         .await?;
     tracing::info!("connected to postgres");
-    let _ = &pool; // migrations added in IM-4b
+
+    sqlx::migrate!("./migrations").run(&pool).await?;
+    tracing::info!("migrations applied");
 
     Ok(())
 }
