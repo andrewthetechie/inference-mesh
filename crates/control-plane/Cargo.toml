@@ -13,6 +13,7 @@ name = "control-plane"
 path = "src/main.rs"
 
 [dependencies]
+async-trait = { workspace = true }
 common = { workspace = true }
 tokio = { workspace = true }
 axum = { workspace = true }

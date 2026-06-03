@@ -9,6 +9,8 @@ use tokio::net::TcpListener;
 #[allow(dead_code)] // TODO: remove when PRD-003 wires auth into handlers
 mod auth;
 mod http;
+#[allow(dead_code)] // consumed by handler in IM-19
+mod netbird;
 #[allow(dead_code)] // consumed by handler in IM-14
 mod registry;
 mod state;
@@ -48,6 +50,15 @@ struct Args {
 
     #[arg(long, env = "IM_REAPER_GRACE_SECS", default_value = "300")]
     reaper_grace_secs: u64,
+
+    #[arg(long, env = "IM_NETBIRD_API_URL")]
+    netbird_api_url: Option<String>,
+
+    #[arg(long, env = "IM_NETBIRD_TOKEN")]
+    netbird_token: Option<String>,
+
+    #[arg(long, env = "IM_NETBIRD_GROUP")]
+    netbird_group: Option<String>,
 
     #[command(subcommand)]
     command: Option<Commands>,
