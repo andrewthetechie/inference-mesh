@@ -1,8 +1,85 @@
 use std::collections::HashSet;
 
+use serde::Serialize;
 use sqlx::PgPool;
 
 use crate::registry::RegistryError;
+
+/// JSON response shape for a servable route.
+#[derive(Debug, Clone, Serialize)]
+pub struct ServableRoute {
+    pub contributor: String,
+    pub host: String,
+    #[serde(rename = "backend")]
+    pub name: String,
+    pub mesh_ip: String,
+    pub mesh_port: i32,
+    #[serde(rename = "type")]
+    pub backend_type: String,
+    pub model: String,
+}
+
+/// Returns all routes that are currently servable: healthy AND last_seen within the window.
+pub async fn list_servable(pool: &PgPool, window_secs: u64) -> Result<Vec<ServableRoute>, RegistryError> {
+    let rows: Vec<(String, String, String, String, i32, String, String)> = sqlx::query_as(
+        r#"SELECT contributor, host, name, mesh_ip, mesh_port, backend_type, model
+           FROM routes
+           WHERE healthy = true
+             AND last_seen_at IS NOT NULL
+             AND last_seen_at > now() - (interval '1 second' * $1)
+           ORDER BY contributor, host, name"#,
+    )
+    .bind(window_secs as i64)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(contributor, host, name, mesh_ip, mesh_port, backend_type, model)| ServableRoute {
+            contributor,
+            host,
+            name,
+            mesh_ip,
+            mesh_port,
+            backend_type,
+            model,
+        })
+        .collect())
+}
+
+/// Returns a single servable route by its route key, or None if absent/unservable.
+pub async fn get_servable_one(
+    pool: &PgPool,
+    key: &common::route::RouteKey,
+    window_secs: u64,
+) -> Result<Option<ServableRoute>, RegistryError> {
+    let row: Option<(String, String, i32, String, String)> = sqlx::query_as(
+        r#"SELECT name, mesh_ip, mesh_port, backend_type, model
+           FROM routes
+           WHERE contributor = $1
+             AND host = $2
+             AND name = $3
+             AND healthy = true
+             AND last_seen_at IS NOT NULL
+             AND last_seen_at > now() - (interval '1 second' * $4)"#,
+    )
+    .bind(&key.contributor)
+    .bind(&key.host)
+    .bind(&key.backend)
+    .bind(window_secs as i64)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.map(|(name, mesh_ip, mesh_port, backend_type, model)| ServableRoute {
+        contributor: key.contributor.clone(),
+        host: key.host.clone(),
+        name,
+        mesh_ip,
+        mesh_port,
+        backend_type,
+        model,
+    }))
+}
 
 pub async fn apply_heartbeat(
     pool: &PgPool,
@@ -569,6 +646,183 @@ mod tests {
         sqlx::query("DELETE FROM routes WHERE contributor = $1 OR contributor = $2")
             .bind(&contributor1)
             .bind(&contributor2)
+            .execute(&pool)
+            .await
+            .ok();
+    }
+
+    #[tokio::test]
+    async fn servable_fresh_healthy_row_present_in_bulk_and_single() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im16-servable");
+        let host = "test-host-servable";
+
+        let backends = vec![common::registration::Backend {
+            name: "backend-a".into(),
+            backend_type: common::registration::BackendType::Llamacpp,
+            model: "qwen2.5-7b".into(),
+            mesh_ip: "100.64.0.2".into(),
+            mesh_port: 8081,
+        }];
+        replace_host_backends(&pool, &contributor, host, &backends)
+            .await
+            .expect("register");
+
+        let hb = vec![common::registration::BackendHealth {
+            name: "backend-a".into(),
+            healthy: true,
+        }];
+        super::apply_heartbeat(&pool, &contributor, host, &hb)
+            .await
+            .expect("heartbeat");
+
+        let bulk = super::list_servable(&pool, 30).await.expect("list_servable");
+        assert_eq!(bulk.len(), 1);
+        assert_eq!(bulk[0].contributor, contributor);
+        assert_eq!(bulk[0].host, host);
+        assert_eq!(bulk[0].name, "backend-a");
+        assert_eq!(bulk[0].mesh_ip, "100.64.0.2");
+        assert_eq!(bulk[0].mesh_port, 8081);
+        assert_eq!(bulk[0].backend_type, "llamacpp");
+        assert_eq!(bulk[0].model, "qwen2.5-7b");
+
+        let key = common::route::RouteKey::new(&contributor, host, "backend-a");
+        let single = super::get_servable_one(&pool, &key, 30)
+            .await
+            .expect("get_servable_one");
+        assert!(single.is_some());
+        let single = single.unwrap();
+        assert_eq!(single.name, "backend-a");
+
+        let json = serde_json::to_value(&bulk[0]).expect("serialize");
+        assert!(json.get("contributor").is_some(), "missing contributor key");
+        assert!(json.get("host").is_some(), "missing host key");
+        assert!(json.get("backend").is_some(), "missing backend key");
+        assert!(json.get("mesh_ip").is_some(), "missing mesh_ip key");
+        assert!(json.get("mesh_port").is_some(), "missing mesh_port key");
+        assert!(json.get("type").is_some(), "missing type key");
+        assert!(json.get("model").is_some(), "missing model key");
+        assert_eq!(json["backend"], "backend-a");
+        assert_eq!(json["type"], "llamacpp");
+
+        sqlx::query("DELETE FROM routes WHERE contributor = $1")
+            .bind(&contributor)
+            .execute(&pool)
+            .await
+            .ok();
+    }
+
+    #[tokio::test]
+    async fn servable_expired_last_seen_excluded_from_both() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im16-expired");
+        let host = "test-host-expired";
+
+        let backends = vec![common::registration::Backend {
+            name: "backend-a".into(),
+            backend_type: common::registration::BackendType::Vllm,
+            model: "llama3-8b".into(),
+            mesh_ip: "100.64.0.3".into(),
+            mesh_port: 9090,
+        }];
+        replace_host_backends(&pool, &contributor, host, &backends)
+            .await
+            .expect("register");
+
+        let hb = vec![common::registration::BackendHealth {
+            name: "backend-a".into(),
+            healthy: true,
+        }];
+        super::apply_heartbeat(&pool, &contributor, host, &hb)
+            .await
+            .expect("heartbeat");
+
+        sqlx::query(
+            "UPDATE routes SET last_seen_at = now() - interval '60 seconds' WHERE contributor = $1 AND host = $2 AND name = $3",
+        )
+        .bind(&contributor)
+        .bind(host)
+        .bind("backend-a")
+        .execute(&pool)
+        .await
+        .expect("expire");
+
+        let bulk = super::list_servable(&pool, 30).await.expect("list_servable");
+        assert!(
+            bulk.is_empty(),
+            "expired route should not appear in bulk"
+        );
+
+        let key = common::route::RouteKey::new(&contributor, host, "backend-a");
+        let single = super::get_servable_one(&pool, &key, 30)
+            .await
+            .expect("get_servable_one");
+        assert!(
+            single.is_none(),
+            "expired route should return None from single-key lookup"
+        );
+
+        sqlx::query("DELETE FROM routes WHERE contributor = $1")
+            .bind(&contributor)
+            .execute(&pool)
+            .await
+            .ok();
+    }
+
+    #[tokio::test]
+    async fn servable_unhealthy_excluded_from_both() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im16-unhealthy");
+        let host = "test-host-unhealthy";
+
+        let backends = vec![common::registration::Backend {
+            name: "backend-a".into(),
+            backend_type: common::registration::BackendType::Llamacpp,
+            model: "qwen2.5-7b".into(),
+            mesh_ip: "100.64.0.2".into(),
+            mesh_port: 8081,
+        }];
+        replace_host_backends(&pool, &contributor, host, &backends)
+            .await
+            .expect("register");
+
+        let hb = vec![common::registration::BackendHealth {
+            name: "backend-a".into(),
+            healthy: false,
+        }];
+        super::apply_heartbeat(&pool, &contributor, host, &hb)
+            .await
+            .expect("heartbeat unhealthy");
+
+        let bulk = super::list_servable(&pool, 30).await.expect("list_servable");
+        assert!(
+            bulk.is_empty(),
+            "unhealthy route should not appear in bulk"
+        );
+
+        let key = common::route::RouteKey::new(&contributor, host, "backend-a");
+        let single = super::get_servable_one(&pool, &key, 30)
+            .await
+            .expect("get_servable_one");
+        assert!(
+            single.is_none(),
+            "unhealthy route should return None from single-key lookup"
+        );
+
+        sqlx::query("DELETE FROM routes WHERE contributor = $1")
+            .bind(&contributor)
             .execute(&pool)
             .await
             .ok();

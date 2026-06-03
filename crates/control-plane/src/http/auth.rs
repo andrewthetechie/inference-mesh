@@ -60,6 +60,7 @@ mod tests {
         AppState {
             pool: None,
             token_store: Arc::new(crate::auth::TokenStore::from_file(&path).unwrap()),
+            servable_ttl_secs: 30,
         }
     }
 
