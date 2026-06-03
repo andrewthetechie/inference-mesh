@@ -94,8 +94,8 @@ mod tests {
 
     #[test]
     fn test_tokens_file_override() {
-        let args = Args::try_parse_from(["control-plane", "--tokens-file", "my-tokens.toml"])
-            .unwrap();
+        let args =
+            Args::try_parse_from(["control-plane", "--tokens-file", "my-tokens.toml"]).unwrap();
         assert_eq!(args.tokens_file, "my-tokens.toml");
     }
 
