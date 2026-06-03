@@ -123,10 +123,9 @@ async fn main() -> Result<()> {
                     Arc::new(netbird::NetbirdBroker::new(api_url, token, group))
                 }
                 _ => {
-                    tracing::warn!(
-                        "NetBird config incomplete; using FakeBroker (suitable for testing only)"
+                    anyhow::bail!(
+                        "NetBird config incomplete: --netbird-api-url and --netbird-token are required"
                     );
-                    Arc::new(netbird::FakeBroker::new("__no-netbird__".to_string()))
                 }
             };
 
