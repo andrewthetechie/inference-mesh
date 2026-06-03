@@ -65,6 +65,9 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static TOKENS_ENV_MUTEX: Mutex<()> = Mutex::new(());
 
     #[test]
     fn test_default_database_url_parsing() {
@@ -88,6 +91,7 @@ mod tests {
 
     #[test]
     fn test_default_tokens_file() {
+        let _lock = TOKENS_ENV_MUTEX.lock().unwrap();
         let args = Args::try_parse_from(["control-plane"]).unwrap();
         assert_eq!(args.tokens_file, "tokens.toml");
     }
@@ -101,13 +105,14 @@ mod tests {
 
     #[test]
     fn test_tokens_file_env() {
+        let _lock = TOKENS_ENV_MUTEX.lock().unwrap();
         let original = std::env::var("IM_TOKENS_FILE").ok();
         std::env::set_var("IM_TOKENS_FILE", "env-tokens.toml");
         let args = Args::try_parse_from(["control-plane"]).unwrap();
-        assert_eq!(args.tokens_file, "env-tokens.toml");
         match original {
             Some(val) => std::env::set_var("IM_TOKENS_FILE", val),
             None => std::env::remove_var("IM_TOKENS_FILE"),
         }
+        assert_eq!(args.tokens_file, "env-tokens.toml");
     }
 }
