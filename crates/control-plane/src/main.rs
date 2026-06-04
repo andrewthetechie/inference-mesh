@@ -117,18 +117,17 @@ async fn main() -> Result<()> {
                 "reaper spawned"
             );
 
-            let broker: Arc<dyn netbird::SetupKeyBroker> = match (
+            let broker: Option<Arc<dyn netbird::SetupKeyBroker>> = match (
                 args.netbird_api_url,
                 args.netbird_token,
                 args.netbird_group,
             ) {
                 (Some(api_url), Some(token), group) => {
-                    Arc::new(netbird::NetbirdBroker::new(api_url, token, group))
+                    Some(Arc::new(netbird::NetbirdBroker::new(api_url, token, group)))
                 }
                 _ => {
-                    anyhow::bail!(
-                        "NetBird config incomplete: --netbird-api-url and --netbird-token are required"
-                    );
+                    tracing::warn!("NetBird config incomplete — /enroll will return 503");
+                    None
                 }
             };
 

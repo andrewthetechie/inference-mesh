@@ -12,7 +12,7 @@ pub struct AppState {
     pub pool: PgPool,
     pub token_store: Arc<TokenStore>,
     pub servable_ttl_secs: u64,
-    pub broker: Arc<dyn SetupKeyBroker>,
+    pub broker: Option<Arc<dyn SetupKeyBroker>>,
 }
 
 impl FromRef<AppState> for Arc<TokenStore> {
