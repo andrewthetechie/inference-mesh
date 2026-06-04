@@ -31,10 +31,12 @@ impl HealthProber {
         backends: &[(String /*name*/, u16 /*loopback port*/)],
     ) -> Vec<BackendHealth> {
         let mut handles = Vec::with_capacity(backends.len());
+        let mut names = Vec::with_capacity(backends.len());
         for (name, port) in backends {
             let name = name.clone();
             let port = *port;
             let client = self.client.clone();
+            names.push(name.clone());
             let handle = tokio::spawn(async move {
                 let url = format!("http://127.0.0.1:{port}/health");
                 let healthy = match client.get(&url).send().await {
@@ -47,11 +49,11 @@ impl HealthProber {
         }
 
         let mut results = Vec::with_capacity(handles.len());
-        for handle in handles {
+        for (i, handle) in handles.into_iter().enumerate() {
             match handle.await {
                 Ok(health) => results.push(health),
                 Err(_) => results.push(BackendHealth {
-                    name: String::new(),
+                    name: names[i].clone(),
                     healthy: false,
                 }),
             }
