@@ -13,6 +13,8 @@ mod netbird;
 #[allow(dead_code)] // consumed by handler in IM-14
 mod registry;
 mod state;
+#[cfg(test)]
+mod testutil;
 
 #[derive(Subcommand, Debug)]
 enum Commands {
