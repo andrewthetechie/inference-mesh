@@ -101,12 +101,9 @@ impl FakeBroker {
 impl SetupKeyBroker for FakeBroker {
     async fn mint_setup_key(&self, _contributor: &str) -> Result<SetupKey, BrokerError> {
         let guard = self.response.lock().unwrap();
-        match guard.as_ref() {
-            Ok(key) => Ok(SetupKey { key: key.key.clone() }),
-            Err(BrokerError::Unexpected(msg)) => {
-                Err(BrokerError::Unexpected(msg.clone()))
-            }
-            Err(BrokerError::Http(e)) => Err(BrokerError::Unexpected(e.to_string())),
+        match &*guard {
+            Ok(key) => Ok(key.clone()),
+            Err(e) => Err(e.clone()),
         }
     }
 }
