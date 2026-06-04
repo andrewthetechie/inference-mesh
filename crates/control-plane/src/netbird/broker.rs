@@ -23,6 +23,7 @@ pub struct NetbirdBroker {
     base_url: String,
     mgmt_token: String,
     group: Option<String>,
+    client: Arc<reqwest::Client>,
 }
 
 impl NetbirdBroker {
@@ -31,17 +32,19 @@ impl NetbirdBroker {
             base_url,
             mgmt_token,
             group,
+            client: Arc::new(reqwest::Client::new()),
         }
     }
 }
 
 // Redact the management token in Debug output.
-impl std::fmt::Debug for NetbirdBroker {
+   impl std::fmt::Debug for NetbirdBroker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NetbirdBroker")
             .field("base_url", &self.base_url)
             .field("mgmt_token", &"[REDACTED]")
             .field("group", &self.group)
+            .field("client", &"<redacted>")
             .finish()
     }
 }
@@ -53,7 +56,7 @@ impl SetupKeyBroker for NetbirdBroker {
 
         let url = format!("{}/api/setup-keys", self.base_url);
 
-        let resp = reqwest::Client::new()
+        let resp = self.client
             .post(&url)
             .header("Authorization", format!("Token {}", self.mgmt_token))
             .json(&body)
@@ -149,5 +152,26 @@ mod tests {
         let err = broker.mint_setup_key("alice").await.unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("simulated failure"));
+    }
+
+    #[tokio::test]
+    async fn broker_reusable_for_sequential_calls() {
+        let broker = FakeBroker::new("sk-test-reusable".to_string());
+        let key1 = broker.mint_setup_key("alice").await.unwrap();
+        let key2 = broker.mint_setup_key("bob").await.unwrap();
+        let key3 = broker.mint_setup_key("charlie").await.unwrap();
+        assert_eq!(key1.key, "sk-test-reusable");
+        assert_eq!(key2.key, "sk-test-reusable");
+        assert_eq!(key3.key, "sk-test-reusable");
+    }
+
+    #[test]
+    fn netbird_broker_stores_client_once() {
+        let broker = NetbirdBroker::new(
+            "https://netbird.example.com".into(),
+            "test-token".into(),
+            None,
+        );
+        assert!(Arc::strong_count(&broker.client) == 1);
     }
 }
