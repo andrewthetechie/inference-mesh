@@ -74,7 +74,7 @@ impl TestStateBuilder {
             pool: self.pool,
             token_store: Arc::new(TokenStore::from_file(&path).unwrap()),
             servable_ttl_secs: self.servable_ttl_secs,
-            broker: Arc::new(crate::netbird::FakeBroker::new("sk-fake".to_string())),
+            broker: Some(Arc::new(crate::netbird::FakeBroker::new("sk-fake".to_string()))),
         }
     }
 }

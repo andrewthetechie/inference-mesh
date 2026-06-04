@@ -9,8 +9,11 @@ pub async fn post_enroll(
     AuthedContributor(contributor): AuthedContributor,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    let setup_key = state
-        .broker
+    let broker = state.broker.as_ref().ok_or_else(|| {
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
+
+    let setup_key = broker
         .mint_setup_key(&contributor)
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
@@ -32,7 +35,7 @@ mod tests {
     use std::sync::Arc;
     use tower::util::ServiceExt;
 
-    fn test_state(token: &str, handle: &str, broker: FakeBroker) -> AppState {
+    fn test_state(token: &str, handle: &str, broker: Option<FakeBroker>) -> AppState {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("tokens.toml");
         let mut file = std::fs::File::create(&path).unwrap();
@@ -45,7 +48,7 @@ mod tests {
             pool,
             token_store: Arc::new(crate::auth::TokenStore::from_file(&path).unwrap()),
             servable_ttl_secs: 30,
-            broker: Arc::new(broker),
+            broker: broker.map(|b| -> Arc<dyn crate::netbird::SetupKeyBroker> { Arc::new(b) }),
         }
     }
 
@@ -61,7 +64,7 @@ mod tests {
 
     #[tokio::test]
     async fn enroll_returns_setup_key() {
-        let broker = FakeBroker::new("sk-test-abc123".to_string());
+        let broker = Some(FakeBroker::new("sk-test-abc123".to_string()));
         let state = test_state("ri_test", "alice", broker);
         let app = axum::Router::new()
             .route("/enroll", post(post_enroll))
@@ -80,7 +83,7 @@ mod tests {
 
     #[tokio::test]
     async fn enroll_broker_failure_returns_502() {
-        let broker = FakeBroker::failing(BrokerError::Unexpected("simulated failure".into()));
+        let broker = Some(FakeBroker::failing(BrokerError::Unexpected("simulated failure".into())));
         let state = test_state("ri_test", "alice", broker);
         let app = axum::Router::new()
             .route("/enroll", post(post_enroll))
@@ -94,7 +97,7 @@ mod tests {
 
     #[tokio::test]
     async fn enroll_missing_token_returns_401() {
-        let broker = FakeBroker::new("sk-test".to_string());
+        let broker = Some(FakeBroker::new("sk-test".to_string()));
         let state = test_state("ri_test", "alice", broker);
         let app = axum::Router::new()
             .route("/enroll", post(post_enroll))
@@ -108,7 +111,7 @@ mod tests {
 
     #[tokio::test]
     async fn enroll_invalid_token_returns_401() {
-        let broker = FakeBroker::new("sk-test".to_string());
+        let broker = Some(FakeBroker::new("sk-test".to_string()));
         let state = test_state("ri_test", "alice", broker);
         let app = axum::Router::new()
             .route("/enroll", post(post_enroll))
@@ -118,5 +121,18 @@ mod tests {
         let resp = app.oneshot(req).await.unwrap();
 
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn enroll_no_broker_returns_503() {
+        let state = test_state("ri_test", "alice", None);
+        let app = axum::Router::new()
+            .route("/enroll", post(post_enroll))
+            .with_state(state);
+
+        let req = make_request("/enroll", Some("Bearer ri_test"));
+        let resp = app.oneshot(req).await.unwrap();
+
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }
