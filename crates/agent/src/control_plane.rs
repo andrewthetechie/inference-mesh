@@ -65,6 +65,7 @@ struct ErrorResponse {
 }
 
 /// Thin HTTP client for the control-plane API.
+#[derive(Clone)]
 pub struct ControlPlaneClient {
     base_url: String,
     token: String,

@@ -1,12 +1,11 @@
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
 use super::{MeshClient, MeshError};
 
-/// Internal mutable state shared across async calls.
+/// Internal mutable state shared across clones and async calls.
 struct FakeState {
     /// When `true`, the first `connect(None)` returns `NeedsEnrollment`.
     require_enrollment: bool,
@@ -22,19 +21,23 @@ struct FakeState {
     stop_called: bool,
     /// Override error for `connect`. When `Some`, the next `connect` returns this error.
     next_connect_error: Option<MeshError>,
+    /// Number of `connect` calls that must fail before succeeding.
+    connect_failures_remaining: usize,
+    /// Error to return during injected `connect` failures.
+    connect_failure_error: MeshError,
+    /// Persistent error for all `connect` calls. Takes priority over everything except one-shot.
+    persistent_connect_error: Option<MeshError>,
+    /// Base port for deterministic reverse-proxy mesh port assignment.
+    next_mesh_port: u16,
+    /// Total number of `connect` calls made.
+    connect_count: usize,
 }
 
 /// Configurable fake implementation of [`MeshClient`] for unit tests.
+///
+/// Clones share the same internal state via `Arc<Mutex<>>`.
 pub struct FakeMeshClient {
-    state: Mutex<FakeState>,
-    /// Number of `connect` calls that must fail before succeeding.
-    connect_failures_remaining: AtomicUsize,
-    /// Error to return during injected `connect` failures.
-    connect_failure_error: Mutex<MeshError>,
-    /// Base port for deterministic reverse-proxy mesh port assignment.
-    next_mesh_port: AtomicU16,
-    /// Total number of `connect` calls made.
-    connect_count: AtomicUsize,
+    state: Arc<Mutex<FakeState>>,
 }
 
 impl FakeMeshClient {
@@ -45,7 +48,7 @@ impl FakeMeshClient {
     /// - Mesh ports start at 10_000
     pub fn new() -> Self {
         Self {
-            state: Mutex::new(FakeState {
+            state: Arc::new(Mutex::new(FakeState {
                 require_enrollment: false,
                 enrolled: false,
                 connected: false,
@@ -53,11 +56,12 @@ impl FakeMeshClient {
                 reverse_proxy_loopback_ports: Vec::new(),
                 stop_called: false,
                 next_connect_error: None,
-            }),
-            connect_failures_remaining: AtomicUsize::new(0),
-            connect_failure_error: Mutex::new(MeshError::Other("injected failure".into())),
-            next_mesh_port: AtomicU16::new(10_000),
-            connect_count: AtomicUsize::new(0),
+                connect_failures_remaining: 0,
+                connect_failure_error: MeshError::Other("injected failure".into()),
+                persistent_connect_error: None,
+                next_mesh_port: 10_000,
+                connect_count: 0,
+            })),
         }
     }
 
@@ -76,14 +80,15 @@ impl FakeMeshClient {
 
     /// Set the starting mesh port for `start_reverse_proxy`. Each call increments by 1.
     pub fn with_starting_mesh_port(self, port: u16) -> Self {
-        self.next_mesh_port.store(port, Ordering::Relaxed);
+        self.state.lock().unwrap().next_mesh_port = port;
         self
     }
 
     /// Inject `n` consecutive `connect` failures before allowing success.
     pub fn inject_connect_failures(&self, n: usize, error: MeshError) {
-        self.connect_failures_remaining.store(n, Ordering::Relaxed);
-        *self.connect_failure_error.lock().unwrap() = error;
+        let mut state = self.state.lock().unwrap();
+        state.connect_failures_remaining = n;
+        state.connect_failure_error = error;
     }
 
     /// Set an override error for the very next `connect` call.
@@ -91,11 +96,22 @@ impl FakeMeshClient {
         self.state.lock().unwrap().next_connect_error = Some(error);
     }
 
+    /// Set a persistent error for all `connect` calls until cleared.
+    /// Takes priority over enrollment checks and counter-based failures.
+    pub fn set_persistent_connect_error(&self, error: MeshError) {
+        self.state.lock().unwrap().persistent_connect_error = Some(error);
+    }
+
+    /// Clear the persistent connect error.
+    pub fn clear_persistent_connect_error(&self) {
+        self.state.lock().unwrap().persistent_connect_error = None;
+    }
+
     // -- Observers --
 
     /// Number of times `connect()` has been called.
     pub fn connect_count(&self) -> usize {
-        self.connect_count.load(Ordering::Relaxed)
+        self.state.lock().unwrap().connect_count
     }
 
     /// Whether `stop()` has been called.
@@ -114,6 +130,14 @@ impl FakeMeshClient {
     }
 }
 
+impl Clone for FakeMeshClient {
+    fn clone(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+        }
+    }
+}
+
 impl Default for FakeMeshClient {
     fn default() -> Self {
         Self::new()
@@ -123,23 +147,24 @@ impl Default for FakeMeshClient {
 #[async_trait]
 impl MeshClient for FakeMeshClient {
     async fn connect(&self, setup_key: Option<&str>) -> Result<(), MeshError> {
-        self.connect_count.fetch_add(1, Ordering::Relaxed);
+        let mut state = self.state.lock().unwrap();
+        state.connect_count += 1;
 
         // Check one-shot override error first
-        {
-            let mut state = self.state.lock().unwrap();
-            if let Some(err) = state.next_connect_error.take() {
-                return Err(err);
-            }
+        if let Some(err) = state.next_connect_error.take() {
+            return Err(err);
+        }
+
+        // Check persistent error (takes priority over counter-based failures)
+        if let Some(ref err) = state.persistent_connect_error {
+            return Err(err.clone());
         }
 
         // Check injected failure counter
-        if self.connect_failures_remaining.load(Ordering::Relaxed) > 0 {
-            self.connect_failures_remaining.fetch_sub(1, Ordering::Relaxed);
-            return Err(self.connect_failure_error.lock().unwrap().clone());
+        if state.connect_failures_remaining > 0 {
+            state.connect_failures_remaining -= 1;
+            return Err(state.connect_failure_error.clone());
         }
-
-        let mut state = self.state.lock().unwrap();
 
         // Enrollment check: if enrollment is required and no setup key provided,
         // and we haven't been enrolled yet, return NeedsEnrollment.
@@ -169,7 +194,8 @@ impl MeshClient for FakeMeshClient {
         if !state.connected {
             return Err(MeshError::NotConnected);
         }
-        let port = self.next_mesh_port.fetch_add(1, Ordering::Relaxed);
+        let port = state.next_mesh_port;
+        state.next_mesh_port += 1;
         state.reverse_proxy_loopback_ports.push(loopback_port);
         Ok(port)
     }

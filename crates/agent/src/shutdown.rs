@@ -4,32 +4,47 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use common::registration::RegistrationPayload;
-use tokio::sync::Notify;
+use tokio::sync::watch;
 use tracing::warn;
 
 use crate::control_plane::ControlPlaneClient;
 use crate::mesh::MeshClient;
 
-/// Shared notify for programmatic shutdown (used by tests and the supervisor).
-static SHUTDOWN_NOTIFY: LazyLock<Notify> = LazyLock::new(Notify::new);
+/// Shared watch channel for programmatic shutdown (used by tests and the supervisor).
+/// The boolean value is `true` when shutdown has been triggered.
+pub static SHUTDOWN_TX: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::channel(false).0);
 
 /// Resolves when SIGINT or SIGTERM is received, or when [`trigger_shutdown`] is called.
+/// Uses a watch channel so the shutdown signal persists across loop iterations.
 pub async fn shutdown_signal() {
     let mut sigint =
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).expect("bind SIGINT");
     let mut sigterm =
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("bind SIGTERM");
 
+    let mut shutdown_rx = SHUTDOWN_TX.subscribe();
+
+    // If shutdown was already triggered before we started watching, return immediately.
+    if *shutdown_rx.borrow() {
+        return;
+    }
+
     tokio::select! {
         _ = sigint.recv() => {},
         _ = sigterm.recv() => {},
-        _ = SHUTDOWN_NOTIFY.notified() => {},
+        _ = shutdown_rx.changed() => {},
     }
 }
 
 /// Trigger shutdown programmatically. Useful for tests and supervisor integration.
 pub fn trigger_shutdown() {
-    SHUTDOWN_NOTIFY.notify_waiters();
+    SHUTDOWN_TX.send(true).ok();
+}
+
+/// Reset the shutdown flag. Used by tests to isolate shutdown state.
+#[cfg(test)]
+pub fn reset_shutdown() {
+    SHUTDOWN_TX.send(false).ok();
 }
 
 /// Best-effort teardown; never panics, bounded by a timeout.
