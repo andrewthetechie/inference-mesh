@@ -22,44 +22,11 @@ pub async fn post_heartbeat(
 mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use sqlx::PgPool;
-    use std::io::Write;
-    use std::sync::Arc;
     use tower::util::ServiceExt;
 
-    use crate::auth::TokenStore;
     use crate::registry::repo::replace_host_backends;
-    use crate::state::AppState;
     use crate::http::router;
-
-    fn db_url() -> Option<String> {
-        std::env::var("DATABASE_URL").ok()
-    }
-
-    async fn pool() -> PgPool {
-        PgPool::connect(db_url().as_ref().expect("DATABASE_URL not set").as_str())
-            .await
-            .expect("connect")
-    }
-
-    fn unique_contributor(prefix: &str) -> String {
-        format!("{}-{}", prefix, chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0))
-    }
-
-    fn make_state(token: &str, handle: &str, pool: PgPool) -> AppState {
-        let dir = tempfile::TempDir::new().unwrap();
-        let path = dir.path().join("tokens.toml");
-        let mut file = std::fs::File::create(&path).unwrap();
-        writeln!(file, r#"[tokens]
-"{}" = "{}"
-"#, token, handle).unwrap();
-        AppState {
-            pool,
-            token_store: Arc::new(TokenStore::from_file(&path).unwrap()),
-            servable_ttl_secs: 30,
-            broker: Arc::new(crate::netbird::FakeBroker::new("sk-fake".to_string())),
-        }
-    }
+    use crate::testutil::{db_url, pool, unique_contributor, make_state};
 
     fn make_json_request(uri: &str, token: &str, body: &str) -> Request<Body> {
         Request::builder()

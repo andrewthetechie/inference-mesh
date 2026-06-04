@@ -89,25 +89,9 @@ pub fn spawn_reaper(
 
 #[cfg(test)]
 mod tests {
-    use sqlx::PgPool;
-
     use super::reap_expired;
-
-    fn db_url() -> Option<String> {
-        std::env::var("DATABASE_URL").ok()
-    }
-
-    async fn pool() -> PgPool {
-        PgPool::connect(db_url().as_ref().expect("DATABASE_URL not set").as_str())
-            .await
-            .expect("connect")
-    }
-
-    fn unique_contributor(prefix: &str) -> String {
-        format!("{}-{}", prefix, chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0))
-    }
-
     use super::mark_ttl_expired_unhealthy;
+    use crate::testutil::{db_url, pool, unique_contributor};
 
     #[tokio::test]
     async fn mark_ttl_expired_sets_healthy_false() {

@@ -30,52 +30,23 @@ pub async fn get_route(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use axum::body::Body;
     use axum::http::Request;
     use axum::http::StatusCode;
     use axum::routing::get;
     use axum::Router;
-    use sqlx::PgPool;
     use tower::util::ServiceExt;
 
-    use crate::auth::TokenStore;
     use crate::registry::repo::replace_host_backends;
     use crate::registry::repo::apply_heartbeat;
     use crate::state::AppState;
-
-    fn db_url() -> Option<String> {
-        std::env::var("DATABASE_URL").ok()
-    }
-
-    async fn pool() -> PgPool {
-        PgPool::connect(db_url().as_ref().expect("DATABASE_URL not set").as_str())
-            .await
-            .expect("connect")
-    }
-
-    fn unique_contributor(prefix: &str) -> String {
-        format!("{}-{}", prefix, chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0))
-    }
+    use crate::testutil::{db_url, pool, unique_contributor, TestStateBuilder};
 
     fn make_app(state: AppState) -> Router {
         Router::new()
             .route("/routes", get(super::get_routes))
             .route("/routes/{contributor}/{host}/{backend}", get(super::get_route))
             .with_state(state)
-    }
-
-    fn make_state(pool: PgPool) -> AppState {
-        let dir = tempfile::TempDir::new().unwrap();
-        let path = dir.path().join("tokens.toml");
-        std::fs::write(&path, "[tokens]\n").unwrap();
-        AppState {
-            pool,
-            token_store: Arc::new(TokenStore::from_file(&path).unwrap()),
-            servable_ttl_secs: 30,
-            broker: Arc::new(crate::netbird::FakeBroker::new("sk-fake".to_string())),
-        }
     }
 
     #[tokio::test]
@@ -107,7 +78,7 @@ mod tests {
             .await
             .expect("heartbeat");
 
-        let state = make_state(pool.clone());
+        let state = TestStateBuilder::new(pool.clone()).build();
         let app = make_app(state);
         let req = Request::builder()
             .uri("/routes")
@@ -161,7 +132,7 @@ mod tests {
             .await
             .expect("heartbeat");
 
-       let state = make_state(pool.clone());
+       let state = TestStateBuilder::new(pool.clone()).build();
         let app = make_app(state);
         let uri = format!("/routes/{}/{}/backend-a", contributor, host);
         let req = Request::builder()
@@ -224,7 +195,7 @@ mod tests {
         .await
         .expect("expire");
 
-        let state = make_state(pool.clone());
+        let state = TestStateBuilder::new(pool.clone()).build();
         let app = make_app(state);
         let uri = format!("/routes/{}/{}/backend-a", contributor, host);
         let req = Request::builder()
@@ -270,7 +241,7 @@ mod tests {
             .await
             .expect("heartbeat");
 
-        let state = make_state(pool.clone());
+        let state = TestStateBuilder::new(pool.clone()).build();
         let app = make_app(state);
         let uri = format!("/routes/{}/{}/backend-a", contributor, host);
         let req = Request::builder()
