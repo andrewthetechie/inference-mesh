@@ -4,6 +4,7 @@ use serde::Serialize;
 use sqlx::PgPool;
 
 use crate::registry::RegistryError;
+use crate::registry::TTL_WINDOW;
 
 /// JSON response shape for a servable route.
 #[derive(Debug, Clone, Serialize)]
@@ -21,14 +22,16 @@ pub struct ServableRoute {
 
 /// Returns all routes that are currently servable: healthy AND last_seen within the window.
 pub async fn list_servable(pool: &PgPool, window_secs: u64) -> Result<Vec<ServableRoute>, RegistryError> {
-    let rows: Vec<(String, String, String, String, i32, String, String)> = sqlx::query_as(
+    let query = format!(
         r#"SELECT contributor, host, name, mesh_ip, mesh_port, backend_type, model
            FROM routes
            WHERE healthy = true
              AND last_seen_at IS NOT NULL
-             AND last_seen_at > now() - (interval '1 second' * $1)
+             AND last_seen_at > now() - ({})
            ORDER BY contributor, host, name"#,
-    )
+        TTL_WINDOW.replace("$N", "$1")
+    );
+    let rows: Vec<(String, String, String, String, i32, String, String)> = sqlx::query_as(&query)
     .bind(window_secs as i64)
     .fetch_all(pool)
     .await?;
@@ -53,7 +56,7 @@ pub async fn get_servable_one(
     key: &common::route::RouteKey,
     window_secs: u64,
 ) -> Result<Option<ServableRoute>, RegistryError> {
-    let row: Option<(String, String, i32, String, String)> = sqlx::query_as(
+    let query = format!(
         r#"SELECT name, mesh_ip, mesh_port, backend_type, model
            FROM routes
            WHERE contributor = $1
@@ -61,8 +64,10 @@ pub async fn get_servable_one(
              AND name = $3
              AND healthy = true
              AND last_seen_at IS NOT NULL
-             AND last_seen_at > now() - (interval '1 second' * $4)"#,
-    )
+             AND last_seen_at > now() - ({})"#,
+        TTL_WINDOW.replace("$N", "$4")
+    );
+    let row: Option<(String, String, i32, String, String)> = sqlx::query_as(&query)
     .bind(&key.contributor)
     .bind(&key.host)
     .bind(&key.backend)

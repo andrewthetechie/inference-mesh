@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 
+use crate::registry::TTL_WINDOW;
+
 /// Marks routes as `healthy=false` when their `last_seen_at` has exceeded the
 /// servable TTL but they are still within the hard-delete grace window.
 /// This aligns the database `healthy` column with the PRD's stated behavior for
@@ -12,14 +14,16 @@ pub async fn mark_ttl_expired_unhealthy(
     servable_ttl: Duration,
 ) -> Result<u64, sqlx::Error> {
     let secs = servable_ttl.as_secs() as i64;
-    let result = sqlx::query(
+    let window = TTL_WINDOW.replace("$N", "$1");
+    let query = format!(
         r#"UPDATE routes SET healthy = false
            WHERE healthy = true
              AND (
-               (last_seen_at IS NOT NULL AND last_seen_at < now() - (interval '1 second' * $1))
-               OR (last_seen_at IS NULL AND created_at < now() - (interval '1 second' * $1))
+               (last_seen_at IS NOT NULL AND last_seen_at < now() - ({window}))
+               OR (last_seen_at IS NULL AND created_at < now() - ({window}))
              )"#,
-    )
+    );
+    let result = sqlx::query(&query)
     .bind(secs)
     .execute(pool)
     .await?;
@@ -32,11 +36,13 @@ pub async fn mark_ttl_expired_unhealthy(
 /// Returns the number of deleted rows.
 pub async fn reap_expired(pool: &PgPool, grace: Duration) -> Result<u64, sqlx::Error> {
     let secs = grace.as_secs() as i64;
-    let result = sqlx::query(
+    let window = TTL_WINDOW.replace("$N", "$1");
+    let query = format!(
         r#"DELETE FROM routes
-           WHERE (last_seen_at IS NOT NULL AND last_seen_at < now() - (interval '1 second' * $1))
-              OR (last_seen_at IS NULL AND created_at < now() - (interval '1 second' * $1))"#,
-    )
+           WHERE (last_seen_at IS NOT NULL AND last_seen_at < now() - ({window}))
+              OR (last_seen_at IS NULL AND created_at < now() - ({window}))"#,
+    );
+    let result = sqlx::query(&query)
     .bind(secs)
     .execute(pool)
     .await?;
