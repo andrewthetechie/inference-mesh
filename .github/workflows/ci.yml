@@ -39,7 +39,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: inference_mesh
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d inference_mesh"
+          --health-interval 2s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/inference_mesh
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -78,9 +92,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --package control-plane
       - name: Apply migrations (fresh DB)
-        run: cargo run --package control-plane
+        run: cargo run --package control-plane -- migrate
       - name: Re-run migrations (idempotent)
-        run: cargo run --package control-plane
+        run: cargo run --package control-plane -- migrate
       - name: Assert routes table exists
         run: psql "$DATABASE_URL" -c '\d routes'
 

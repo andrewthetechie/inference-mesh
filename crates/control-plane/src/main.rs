@@ -2,10 +2,27 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use clap::Parser;
+use axum::serve;
+use clap::{Parser, Subcommand};
+use tokio::net::TcpListener;
 
 #[allow(dead_code)] // TODO: remove when PRD-003 wires auth into handlers
 mod auth;
+mod http;
+mod netbird;
+#[allow(dead_code)] // consumed by handler in IM-14
+mod registry;
+mod state;
+#[cfg(test)]
+mod testutil;
+
+#[derive(Subcommand, Debug)]
+enum Commands {
+    /// Start the HTTP server (default when no subcommand given)
+    Serve,
+    /// Apply database migrations and exit
+    Migrate,
+}
 
 #[derive(Parser, Debug)]
 #[command(name = "control-plane", about = "inference-mesh control plane")]
@@ -25,6 +42,27 @@ struct Args {
 
     #[arg(long, env = "IM_TOKENS_FILE", default_value = "tokens.toml")]
     tokens_file: String,
+
+    #[arg(long, env = "IM_SERVABLE_TTL_SECS", default_value = "30")]
+    servable_ttl_secs: u64,
+
+    #[arg(long, env = "IM_REAPER_INTERVAL_SECS", default_value = "10")]
+    reaper_interval_secs: u64,
+
+    #[arg(long, env = "IM_REAPER_GRACE_SECS", default_value = "300")]
+    reaper_grace_secs: u64,
+
+    #[arg(long, env = "IM_NETBIRD_API_URL")]
+    netbird_api_url: Option<String>,
+
+    #[arg(long, env = "IM_NETBIRD_TOKEN")]
+    netbird_token: Option<String>,
+
+    #[arg(long, env = "IM_NETBIRD_GROUP")]
+    netbird_group: Option<String>,
+
+    #[command(subcommand)]
+    command: Option<Commands>,
 }
 
 #[tokio::main]
@@ -35,6 +73,7 @@ async fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
+    let command = args.command.unwrap_or(Commands::Serve);
 
     tracing::info!("inference-mesh control-plane starting");
 
@@ -47,9 +86,7 @@ async fn main() -> Result<()> {
     }
     tracing::info!("loaded {} contributor tokens", count);
 
-    // TODO: remove Arc / wire into auth middleware in PRD-003
     let token_store = Arc::new(token_store);
-    let _ = &token_store;
 
     use sqlx::postgres::PgPoolOptions;
 
@@ -58,7 +95,73 @@ async fn main() -> Result<()> {
         .connect(&args.database_url)
         .await?;
     tracing::info!("connected to postgres");
-    let _ = &pool; // migrations added in IM-4b
+
+    sqlx::migrate!("./migrations").run(&pool).await?;
+    tracing::info!("migrations applied");
+
+    match command {
+        Commands::Migrate => {
+            tracing::info!("migrate complete, exiting");
+        }
+        Commands::Serve => {
+            let reaper_pool = pool.clone();
+            let reaper_handle = registry::reaper::spawn_reaper(
+                reaper_pool,
+                std::time::Duration::from_secs(args.reaper_interval_secs),
+                std::time::Duration::from_secs(args.servable_ttl_secs),
+                std::time::Duration::from_secs(args.reaper_grace_secs),
+            );
+            tracing::info!(
+                reaper_interval_secs = args.reaper_interval_secs,
+                reaper_grace_secs = args.reaper_grace_secs,
+                "reaper spawned"
+            );
+
+            let broker: Option<Arc<dyn netbird::SetupKeyBroker>> = match (
+                args.netbird_api_url,
+                args.netbird_token,
+                args.netbird_group,
+            ) {
+                (Some(api_url), Some(token), group) => {
+                    Some(Arc::new(netbird::NetbirdBroker::new(api_url, token, group)))
+                }
+                _ => {
+                    tracing::warn!("NetBird config incomplete — /enroll will return 503");
+                    None
+                }
+            };
+
+            let app_state = state::AppState {
+                pool,
+                token_store,
+                servable_ttl_secs: args.servable_ttl_secs,
+                broker,
+            };
+            let app = http::router(app_state);
+            let listener = TcpListener::bind(&args.bind).await?;
+            tracing::info!("serving on {}", args.bind);
+
+            // If the reaper task panics or is cancelled, log a critical error and shut down
+            // the server. The reaper is the only mechanism for hard-deleting stale routes;
+            // a silent reaper death would cause expired routes to accumulate indefinitely.
+            tokio::select! {
+                result = reaper_handle => {
+                    match result {
+                        Ok(()) => {
+                            tracing::error!(event = "reaper.exited", "reaper task exited unexpectedly — stale routes will accumulate");
+                        }
+                        Err(e) => {
+                            tracing::error!(event = "reaper.failed", error = %e, "reaper task panicked — stale routes will accumulate");
+                        }
+                    }
+                    return Err(anyhow::anyhow!("reaper task terminated"));
+                }
+                result = serve(listener, app) => {
+                    result?;
+                }
+            }
+        }
+    }
 
     Ok(())
 }
@@ -115,5 +218,25 @@ mod tests {
             None => std::env::remove_var("IM_TOKENS_FILE"),
         }
         assert_eq!(args.tokens_file, "env-tokens.toml");
+    }
+
+    #[test]
+    fn test_subcommand_migrate() {
+        let args = Args::try_parse_from(["control-plane", "migrate"]).unwrap();
+        assert!(matches!(args.command, Some(Commands::Migrate)));
+    }
+
+    #[test]
+    fn test_subcommand_serve() {
+        let args = Args::try_parse_from(["control-plane", "serve"]).unwrap();
+        assert!(matches!(args.command, Some(Commands::Serve)));
+    }
+
+    #[test]
+    fn test_default_subcommand_is_serve() {
+        let args = Args::try_parse_from(["control-plane"]).unwrap();
+        assert!(args.command.is_none());
+        let command = args.command.unwrap_or(Commands::Serve);
+        assert!(matches!(command, Commands::Serve));
     }
 }

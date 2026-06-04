@@ -44,10 +44,12 @@ table but does not define it. For reference, the shape it relies on:
 
 ### Enrollment (`POST /enroll`)
 - Auth: a valid flat-file token resolving to a Contributor (PRD-002).
-- Mints a one-time, ephemeral, short-expiry NetBird setup key via the NetBird management API
-  (`POST /api/setup-keys`, `usage_limit: 1`, `ephemeral: true`), optionally tagging the peer
+- Mints a one-time, short-expiry NetBird setup key via the NetBird management API
+  (`POST /api/setup-keys`, `usage_limit: 1`, `ephemeral: false`), optionally tagging the peer
   to the Contributor via `auto_groups`. Returns the key. The NetBird management token is held
-  only by the Control plane (ADR-0004).
+  only by the Control plane (ADR-0004). Peers are persistent (not ephemeral) per the ADR-0004
+  amendment (2026-05-31) to support PRD-004's sleeping-laptops requirement: ephemeral peers
+  would be reaped after a short offline window, forcing re-enroll on every wake.
 
 ### Registration (`PUT /registrations`)
 - Auth: flat-file token → Contributor handle. **Contributor is taken from the resolved token,
