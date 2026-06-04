@@ -20,6 +20,11 @@ pub async fn reap_expired(pool: &PgPool, grace: Duration) -> Result<u64, sqlx::E
 }
 
 /// Spawns a background task that runs `reap_expired` on the given interval.
+///
+/// The returned `JoinHandle` **must not be dropped** — the caller must await it
+/// (e.g. via `tokio::select!`) so that a panic inside the reaper loop propagates
+/// as an `Err` and can be logged. Dropping the handle silently discards panics
+/// and leaves stale routes accumulating forever.
 pub fn spawn_reaper(pool: PgPool, interval: Duration, grace: Duration) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(interval);
@@ -137,6 +142,19 @@ mod tests {
             .execute(&pool)
             .await
             .ok();
+    }
+
+    /// Verifies that a panicked spawned task propagates its panic through the
+    /// `JoinHandle` as an `Err`, so the caller can detect and log it. This is the
+    /// contract that `main.rs` relies on: awaiting the reaper `JoinHandle` in a
+    /// `tokio::select!` will surface any panic as a critical error and shut down.
+    #[tokio::test]
+    async fn join_handle_propagates_panic() {
+        let handle = tokio::spawn(async {
+            panic!("simulated reaper panic");
+        });
+        let result = handle.await;
+        assert!(result.is_err(), "JoinHandle should propagate panic as Err");
     }
 
     #[tokio::test]
