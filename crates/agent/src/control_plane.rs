@@ -37,6 +37,20 @@ impl CpError {
     }
 }
 
+/// Minimal control-plane semantics the connect orchestrator needs.
+#[async_trait::async_trait]
+pub trait ControlPlane: Send + Sync {
+    /// Request a one-time setup key from the control plane.
+    async fn enroll(&self) -> Result<String, CpError>;
+}
+
+#[async_trait::async_trait]
+impl ControlPlane for ControlPlaneClient {
+    async fn enroll(&self) -> Result<String, CpError> {
+        ControlPlaneClient::enroll(self).await
+    }
+}
+
 /// Enroll response from the control plane.
 #[derive(Debug, Deserialize)]
 struct EnrollResponse {
