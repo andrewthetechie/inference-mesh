@@ -4,6 +4,7 @@ use std::sync::Arc;
 use sqlx::PgPool;
 
 use crate::auth::TokenStore;
+use crate::netbird::SetupKeyBroker;
 use crate::state::AppState;
 
 /// Returns the DATABASE_URL from the environment, or None if not set.
@@ -33,6 +34,7 @@ pub struct TestStateBuilder {
     token: Option<String>,
     handle: Option<String>,
     servable_ttl_secs: u64,
+    broker: Option<Option<Arc<dyn SetupKeyBroker>>>,
 }
 
 impl TestStateBuilder {
@@ -42,6 +44,7 @@ impl TestStateBuilder {
             token: None,
             handle: None,
             servable_ttl_secs: 30,
+            broker: None,
         }
     }
 
@@ -54,6 +57,22 @@ impl TestStateBuilder {
     #[allow(dead_code)]
     pub fn servable_ttl_secs(mut self, secs: u64) -> Self {
         self.servable_ttl_secs = secs;
+        self
+    }
+
+    pub fn broker(mut self, broker: Arc<dyn SetupKeyBroker>) -> Self {
+        self.broker = Some(Some(broker));
+        self
+    }
+
+    pub fn no_broker(mut self) -> Self {
+        self.broker = Some(None);
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn pool(mut self, pool: PgPool) -> Self {
+        self.pool = pool;
         self
     }
 
@@ -74,7 +93,9 @@ impl TestStateBuilder {
             pool: self.pool,
             token_store: Arc::new(TokenStore::from_file(&path).unwrap()),
             servable_ttl_secs: self.servable_ttl_secs,
-            broker: Some(Arc::new(crate::netbird::FakeBroker::new("sk-fake".to_string()))),
+            broker: self.broker.unwrap_or_else(|| {
+                Some(Arc::new(crate::netbird::FakeBroker::new("sk-fake".to_string())))
+            }),
         }
     }
 }

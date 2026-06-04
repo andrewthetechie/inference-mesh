@@ -48,24 +48,13 @@ mod tests {
     use super::*;
     use axum::http::HeaderValue;
     use sqlx::PgPool;
-    use std::io::Write;
-    use std::sync::Arc;
 
     fn test_state(token: &str, handle: &str) -> AppState {
-        let dir = tempfile::TempDir::new().unwrap();
-        let path = dir.path().join("tokens.toml");
-        let mut file = std::fs::File::create(&path).unwrap();
-        writeln!(file, r#"[tokens]
-"{}" = "{}"
-"#, token, handle).unwrap();
         let pool_url = std::env::var("DATABASE_URL").unwrap_or("postgres://localhost/test".to_string());
         let pool = PgPool::connect_lazy(&pool_url).expect("connect_lazy");
-        AppState {
-            pool,
-            token_store: Arc::new(crate::auth::TokenStore::from_file(&path).unwrap()),
-            servable_ttl_secs: 30,
-            broker: Some(Arc::new(crate::netbird::FakeBroker::new("sk-fake".to_string()))),
-        }
+        crate::testutil::TestStateBuilder::new(pool)
+            .token(token, handle)
+            .build()
     }
 
     fn make_parts(auth_header: Option<&str>) -> Parts {

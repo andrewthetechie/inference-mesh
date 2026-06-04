@@ -26,30 +26,24 @@ pub async fn post_enroll(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::netbird::{BrokerError, FakeBroker};
+    use crate::netbird::{BrokerError, FakeBroker, SetupKeyBroker};
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use axum::routing::post;
     use sqlx::PgPool;
-    use std::io::Write;
     use std::sync::Arc;
     use tower::util::ServiceExt;
 
     fn test_state(token: &str, handle: &str, broker: Option<FakeBroker>) -> AppState {
-        let dir = tempfile::TempDir::new().unwrap();
-        let path = dir.path().join("tokens.toml");
-        let mut file = std::fs::File::create(&path).unwrap();
-        writeln!(file, r#"[tokens]
-"{}" = "{}"
-"#, token, handle).unwrap();
         let pool_url = std::env::var("DATABASE_URL").unwrap_or("postgres://localhost/test".to_string());
         let pool = PgPool::connect_lazy(&pool_url).expect("connect_lazy");
-        AppState {
-            pool,
-            token_store: Arc::new(crate::auth::TokenStore::from_file(&path).unwrap()),
-            servable_ttl_secs: 30,
-            broker: broker.map(|b| -> Arc<dyn crate::netbird::SetupKeyBroker> { Arc::new(b) }),
+        let mut builder = crate::testutil::TestStateBuilder::new(pool).token(token, handle);
+        if let Some(b) = broker {
+            builder = builder.broker(Arc::new(b) as Arc<dyn SetupKeyBroker>);
+        } else {
+            builder = builder.no_broker();
         }
+        builder.build()
     }
 
     fn make_request(uri: &str, auth: Option<&str>) -> Request<Body> {
