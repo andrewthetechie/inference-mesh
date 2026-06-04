@@ -12,6 +12,14 @@ pub async fn post_heartbeat(
     AuthedContributor(contributor): AuthedContributor,
     Json(payload): Json<common::registration::HeartbeatPayload>,
 ) -> impl IntoResponse {
+    if let Err(e) = common::registration::validate_heartbeat(&payload) {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": e.to_string()})),
+        )
+            .into_response();
+    }
+
     match apply_heartbeat(&state.pool, &contributor, &payload.host, &payload.backends).await {
         Ok(()) => StatusCode::OK.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -185,6 +193,61 @@ mod tests {
             .execute(&pool)
             .await
             .ok();
+    }
+
+    #[tokio::test]
+    async fn heartbeat_empty_host_returns_422() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im15-hb-val-host");
+        let state = make_state("ri_hb_val1", &contributor, pool);
+        let app = router(state);
+
+        let body = r#"{"host":"","backends":[{"name":"b","healthy":true}]}"#;
+        let req = make_json_request("/heartbeat", "ri_hb_val1", body);
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn heartbeat_empty_backend_name_returns_422() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im15-hb-val-name");
+        let state = make_state("ri_hb_val2", &contributor, pool);
+        let app = router(state);
+
+        let body = r#"{"host":"strix","backends":[{"name":"","healthy":true}]}"#;
+        let req = make_json_request("/heartbeat", "ri_hb_val2", body);
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn heartbeat_backend_name_too_long_returns_422() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im15-hb-val-long");
+        let state = make_state("ri_hb_val3", &contributor, pool);
+        let app = router(state);
+
+        let long_name = "a".repeat(129);
+        let body = format!(
+            r#"{{"host":"strix","backends":[{{"name":"{}","healthy":true}}]}}"#,
+            long_name
+        );
+        let req = make_json_request("/heartbeat", "ri_hb_val3", &body);
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

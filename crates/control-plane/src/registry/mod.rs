@@ -9,5 +9,8 @@ pub enum RegistryError {
     DuplicateBackendName(String),
 
     #[error(transparent)]
+    Validation(#[from] common::registration::ValidationError),
+
+    #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
