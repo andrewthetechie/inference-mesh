@@ -103,7 +103,7 @@ async fn main() -> Result<()> {
         }
         Commands::Serve => {
             let reaper_pool = pool.clone();
-            registry::reaper::spawn_reaper(
+            let reaper_handle = registry::reaper::spawn_reaper(
                 reaper_pool,
                 std::time::Duration::from_secs(args.reaper_interval_secs),
                 std::time::Duration::from_secs(args.reaper_grace_secs),
@@ -138,7 +138,26 @@ async fn main() -> Result<()> {
             let app = http::router(app_state);
             let listener = TcpListener::bind(&args.bind).await?;
             tracing::info!("serving on {}", args.bind);
-            serve(listener, app).await?;
+
+            // If the reaper task panics or is cancelled, log a critical error and shut down
+            // the server. The reaper is the only mechanism for hard-deleting stale routes;
+            // a silent reaper death would cause expired routes to accumulate indefinitely.
+            tokio::select! {
+                result = reaper_handle => {
+                    match result {
+                        Ok(()) => {
+                            tracing::error!(event = "reaper.exited", "reaper task exited unexpectedly — stale routes will accumulate");
+                        }
+                        Err(e) => {
+                            tracing::error!(event = "reaper.failed", error = %e, "reaper task panicked — stale routes will accumulate");
+                        }
+                    }
+                    return Err(anyhow::anyhow!("reaper task terminated"));
+                }
+                result = serve(listener, app) => {
+                    result?;
+                }
+            }
         }
     }
 
