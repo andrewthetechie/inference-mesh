@@ -1,6 +1,7 @@
 pub mod broker;
 
 use serde::Deserialize;
+use std::sync::Arc;
 use thiserror::Error;
 
 #[allow(unused_imports)] // consumed by IM-19 handler
@@ -11,21 +12,18 @@ pub struct SetupKey {
     pub key: String,
 }
 
-#[derive(Error, Debug)]
+#[derive(Error, Debug, Clone)]
 pub enum BrokerError {
     #[error("HTTP error: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(Arc<reqwest::Error>),
 
     #[error("unexpected: {0}")]
     Unexpected(String),
 }
 
-impl Clone for BrokerError {
-    fn clone(&self) -> Self {
-        match self {
-            BrokerError::Http(e) => BrokerError::Unexpected(e.to_string()),
-            BrokerError::Unexpected(s) => BrokerError::Unexpected(s.clone()),
-        }
+impl From<reqwest::Error> for BrokerError {
+    fn from(e: reqwest::Error) -> Self {
+        Self::Http(Arc::new(e))
     }
 }
 
