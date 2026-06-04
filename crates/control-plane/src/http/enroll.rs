@@ -32,29 +32,21 @@ mod tests {
     use std::sync::Arc;
     use tower::util::ServiceExt;
 
-    fn test_state(token: &str, handle: &str, pool: PgPool, broker: FakeBroker) -> AppState {
+    fn test_state(token: &str, handle: &str, broker: FakeBroker) -> AppState {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("tokens.toml");
         let mut file = std::fs::File::create(&path).unwrap();
         writeln!(file, r#"[tokens]
 "{}" = "{}"
 "#, token, handle).unwrap();
+        let pool_url = std::env::var("DATABASE_URL").unwrap_or("postgres://localhost/test".to_string());
+        let pool = PgPool::connect_lazy(&pool_url).expect("connect_lazy");
         AppState {
             pool,
             token_store: Arc::new(crate::auth::TokenStore::from_file(&path).unwrap()),
             servable_ttl_secs: 30,
             broker: Arc::new(broker),
         }
-    }
-
-    fn db_url() -> Option<String> {
-        std::env::var("DATABASE_URL").ok()
-    }
-
-    async fn pool() -> PgPool {
-        PgPool::connect(db_url().as_ref().expect("DATABASE_URL not set").as_str())
-            .await
-            .expect("connect")
     }
 
     fn make_request(uri: &str, auth: Option<&str>) -> Request<Body> {
@@ -69,12 +61,8 @@ mod tests {
 
     #[tokio::test]
     async fn enroll_returns_setup_key() {
-        let _url = match db_url() {
-            Some(u) => u,
-            None => return,
-        };
         let broker = FakeBroker::new("sk-test-abc123".to_string());
-        let state = test_state("ri_test", "alice", pool().await, broker);
+        let state = test_state("ri_test", "alice", broker);
         let app = axum::Router::new()
             .route("/enroll", post(post_enroll))
             .with_state(state);
@@ -92,12 +80,8 @@ mod tests {
 
     #[tokio::test]
     async fn enroll_broker_failure_returns_502() {
-        let _url = match db_url() {
-            Some(u) => u,
-            None => return,
-        };
         let broker = FakeBroker::failing(BrokerError::Unexpected("simulated failure".into()));
-        let state = test_state("ri_test", "alice", pool().await, broker);
+        let state = test_state("ri_test", "alice", broker);
         let app = axum::Router::new()
             .route("/enroll", post(post_enroll))
             .with_state(state);
@@ -110,12 +94,8 @@ mod tests {
 
     #[tokio::test]
     async fn enroll_missing_token_returns_401() {
-        let _url = match db_url() {
-            Some(u) => u,
-            None => return,
-        };
         let broker = FakeBroker::new("sk-test".to_string());
-        let state = test_state("ri_test", "alice", pool().await, broker);
+        let state = test_state("ri_test", "alice", broker);
         let app = axum::Router::new()
             .route("/enroll", post(post_enroll))
             .with_state(state);
@@ -128,12 +108,8 @@ mod tests {
 
     #[tokio::test]
     async fn enroll_invalid_token_returns_401() {
-        let _url = match db_url() {
-            Some(u) => u,
-            None => return,
-        };
         let broker = FakeBroker::new("sk-test".to_string());
-        let state = test_state("ri_test", "alice", pool().await, broker);
+        let state = test_state("ri_test", "alice", broker);
         let app = axum::Router::new()
             .route("/enroll", post(post_enroll))
             .with_state(state);
