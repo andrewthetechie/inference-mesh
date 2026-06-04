@@ -1,4 +1,5 @@
 use serde_json::json;
+use std::sync::Arc;
 
 use super::{BrokerError, SetupKey, SetupKeyBroker};
 
@@ -77,21 +78,21 @@ impl SetupKeyBroker for NetbirdBroker {
 }
 
 pub struct FakeBroker {
-    response: std::sync::Mutex<Result<SetupKey, BrokerError>>,
+    response: Arc<std::sync::Mutex<Result<SetupKey, BrokerError>>>,
 }
 
 impl FakeBroker {
     #[allow(dead_code)] // used by tests
     pub fn new(key: String) -> Self {
         Self {
-            response: std::sync::Mutex::new(Ok(SetupKey { key })),
+            response: Arc::new(std::sync::Mutex::new(Ok(SetupKey { key }))),
         }
     }
 
     #[allow(dead_code)] // used by tests
     pub fn failing(error: BrokerError) -> Self {
         Self {
-            response: std::sync::Mutex::new(Err(error)),
+            response: Arc::new(std::sync::Mutex::new(Err(error))),
         }
     }
 }
@@ -99,7 +100,14 @@ impl FakeBroker {
 #[async_trait::async_trait]
 impl SetupKeyBroker for FakeBroker {
     async fn mint_setup_key(&self, _contributor: &str) -> Result<SetupKey, BrokerError> {
-        self.response.lock().unwrap().clone()
+        let guard = self.response.lock().unwrap();
+        match guard.as_ref() {
+            Ok(key) => Ok(SetupKey { key: key.key.clone() }),
+            Err(BrokerError::Unexpected(msg)) => {
+                Err(BrokerError::Unexpected(msg.clone()))
+            }
+            Err(BrokerError::Http(e)) => Err(BrokerError::Unexpected(e.to_string())),
+        }
     }
 }
 

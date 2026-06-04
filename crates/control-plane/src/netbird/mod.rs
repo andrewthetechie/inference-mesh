@@ -20,15 +20,6 @@ pub enum BrokerError {
     Unexpected(String),
 }
 
-impl Clone for BrokerError {
-    fn clone(&self) -> Self {
-        match self {
-            BrokerError::Http(e) => BrokerError::Unexpected(e.to_string()),
-            BrokerError::Unexpected(s) => BrokerError::Unexpected(s.clone()),
-        }
-    }
-}
-
 #[async_trait::async_trait]
 pub trait SetupKeyBroker: Send + Sync {
     async fn mint_setup_key(&self, contributor: &str) -> Result<SetupKey, BrokerError>;
