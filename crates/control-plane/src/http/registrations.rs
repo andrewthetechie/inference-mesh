@@ -13,6 +13,14 @@ pub async fn put_registrations(
     AuthedContributor(contributor): AuthedContributor,
     Json(payload): Json<common::registration::RegistrationPayload>,
 ) -> impl IntoResponse {
+    if let Err(e) = common::registration::validate_registration(&payload) {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": e.to_string()})),
+        )
+            .into_response();
+    }
+
     match replace_host_backends(&state.pool, &contributor, &payload.host, &payload.backends).await {
         Ok(()) => Json(serde_json::json!({"ok": true})).into_response(),
         Err(RegistryError::DuplicateBackendName(name)) => (
@@ -263,6 +271,95 @@ mod tests {
             .unwrap();
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn registration_empty_host_returns_422() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im14-val-empty-host");
+        let state = make_state("ri_val1", &contributor, pool);
+        let app = router(state);
+
+        let body = r#"{"host":"","backends":[{"name":"b","type":"llamacpp","model":"m","mesh_ip":"100.64.0.2","mesh_port":8081}]}"#;
+        let req = make_json_request("/registrations", "ri_val1", body);
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn registration_empty_backend_name_returns_422() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im14-val-empty-name");
+        let state = make_state("ri_val2", &contributor, pool);
+        let app = router(state);
+
+        let body = r#"{"host":"strix","backends":[{"name":"","type":"llamacpp","model":"m","mesh_ip":"100.64.0.2","mesh_port":8081}]}"#;
+        let req = make_json_request("/registrations", "ri_val2", body);
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn registration_backend_name_too_long_returns_422() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im14-val-long-name");
+        let state = make_state("ri_val3", &contributor, pool);
+        let app = router(state);
+
+        let long_name = "a".repeat(129);
+        let body = format!(
+            r#"{{"host":"strix","backends":[{{"name":"{}","type":"llamacpp","model":"m","mesh_ip":"100.64.0.2","mesh_port":8081}}]}}"#,
+            long_name
+        );
+        let req = make_json_request("/registrations", "ri_val3", &body);
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn registration_malformed_ip_returns_422() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im14-val-ip");
+        let state = make_state("ri_val4", &contributor, pool);
+        let app = router(state);
+
+        let body = r#"{"host":"strix","backends":[{"name":"b","type":"llamacpp","model":"m","mesh_ip":"not-an-ip","mesh_port":8081}]}"#;
+        let req = make_json_request("/registrations", "ri_val4", body);
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn registration_port_zero_returns_422() {
+        let _url = match db_url() {
+            Some(u) => u,
+            None => return,
+        };
+        let pool = pool().await;
+        let contributor = unique_contributor("im14-val-port0");
+        let state = make_state("ri_val5", &contributor, pool);
+        let app = router(state);
+
+        let body = r#"{"host":"strix","backends":[{"name":"b","type":"llamacpp","model":"m","mesh_ip":"100.64.0.2","mesh_port":0}]}"#;
+        let req = make_json_request("/registrations", "ri_val5", body);
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]
