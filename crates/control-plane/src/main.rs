@@ -130,7 +130,7 @@ async fn main() -> Result<()> {
             };
 
             let app_state = state::AppState {
-                pool: Some(pool),
+                pool,
                 token_store,
                 servable_ttl_secs: args.servable_ttl_secs,
                 broker,

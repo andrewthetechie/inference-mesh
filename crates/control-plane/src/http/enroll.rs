@@ -27,6 +27,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use axum::routing::post;
+    use sqlx::PgPool;
     use std::io::Write;
     use std::sync::Arc;
     use tower::util::ServiceExt;
@@ -38,8 +39,10 @@ mod tests {
         writeln!(file, r#"[tokens]
 "{}" = "{}"
 "#, token, handle).unwrap();
+        let pool_url = std::env::var("DATABASE_URL").unwrap_or("postgres://localhost/test".to_string());
+        let pool = PgPool::connect_lazy(&pool_url).expect("connect_lazy");
         AppState {
-            pool: None,
+            pool,
             token_store: Arc::new(crate::auth::TokenStore::from_file(&path).unwrap()),
             servable_ttl_secs: 30,
             broker: Arc::new(broker),

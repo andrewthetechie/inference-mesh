@@ -12,12 +12,7 @@ pub async fn post_heartbeat(
     AuthedContributor(contributor): AuthedContributor,
     Json(payload): Json<common::registration::HeartbeatPayload>,
 ) -> impl IntoResponse {
-    let pool = state
-        .pool
-        .as_ref()
-        .expect("pool should be initialized");
-
-    match apply_heartbeat(pool, &contributor, &payload.host, &payload.backends).await {
+    match apply_heartbeat(&state.pool, &contributor, &payload.host, &payload.backends).await {
         Ok(()) => StatusCode::OK.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -51,7 +46,7 @@ mod tests {
         format!("{}-{}", prefix, chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0))
     }
 
-    fn make_state(token: &str, handle: &str, pool: Option<PgPool>) -> AppState {
+    fn make_state(token: &str, handle: &str, pool: PgPool) -> AppState {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("tokens.toml");
         let mut file = std::fs::File::create(&path).unwrap();
@@ -84,7 +79,7 @@ mod tests {
         };
         let pool = pool().await;
         let contributor = unique_contributor("im15-http-hb");
-        let state = make_state("ri_hb1", &contributor, Some(pool.clone()));
+        let state = make_state("ri_hb1", &contributor, pool.clone());
         let app = router(state);
 
         // Register a backend first.
@@ -138,7 +133,7 @@ mod tests {
         };
         let pool = pool().await;
         let contributor = unique_contributor("im15-http-unk");
-        let state = make_state("ri_hb2", &contributor, Some(pool.clone()));
+        let state = make_state("ri_hb2", &contributor, pool.clone());
         let app = router(state);
 
         // Register a backend.
@@ -185,7 +180,7 @@ mod tests {
         };
         let pool = pool().await;
         let contributor = unique_contributor("im15-http-host");
-        let state = make_state("ri_hb3", &contributor, Some(pool.clone()));
+        let state = make_state("ri_hb3", &contributor, pool.clone());
         let app = router(state);
 
         // Register backend on host-x.
@@ -232,7 +227,7 @@ mod tests {
             None => return,
         };
         let pool = pool().await;
-        let state = make_state("ri_hb4", "alice", Some(pool));
+        let state = make_state("ri_hb4", "alice", pool);
         let app = router(state);
 
         let body = r#"{"host":"h","backends":[{"name":"b","healthy":true}]}"#;
@@ -253,7 +248,7 @@ mod tests {
             None => return,
         };
         let pool = pool().await;
-        let state = make_state("ri_hb5", "alice", Some(pool));
+        let state = make_state("ri_hb5", "alice", pool);
         let app = router(state);
 
         let body = r#"{"host":"h","backends":[{"name":"b","healthy":true}]}"#;
