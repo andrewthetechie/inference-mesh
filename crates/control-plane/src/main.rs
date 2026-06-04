@@ -106,6 +106,7 @@ async fn main() -> Result<()> {
             let reaper_handle = registry::reaper::spawn_reaper(
                 reaper_pool,
                 std::time::Duration::from_secs(args.reaper_interval_secs),
+                std::time::Duration::from_secs(args.servable_ttl_secs),
                 std::time::Duration::from_secs(args.reaper_grace_secs),
             );
             tracing::info!(
