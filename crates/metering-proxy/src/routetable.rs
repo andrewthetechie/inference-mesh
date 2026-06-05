@@ -40,7 +40,11 @@ impl RouteTable {
                 self.table.write().await.insert(key.clone(), route.clone());
                 Some(route)
             }
-            _ => None,
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!(error = %e, key = %key, "on-demand route lookup failed");
+                None
+            }
         }
     }
 
@@ -95,6 +99,7 @@ pub fn spawn_route_poller(
 mod tests {
     use super::*;
     use crate::route_client::FakeRouteClient;
+    use crate::route_client::RouteClientError;
 
     fn sample_route() -> ServableRoute {
         ServableRoute {
@@ -150,10 +155,25 @@ mod tests {
     #[tokio::test]
     async fn poll_failure_retains_stale_data() {
         let route = sample_route();
-        let client = Arc::new(FakeRouteClient::new(vec![route.clone()]));
-        let table = RouteTable::new(client);
+        let fake_client = Arc::new(FakeRouteClient::new(vec![route.clone()]));
+        let client_trait: Arc<dyn RouteClient> = fake_client.clone();
+        let table = RouteTable::new(client_trait);
         table.set_for_test(vec![route.clone()]).await;
 
+        // Inject failure into the client
+        fake_client.set_failure(Some(RouteClientError::ServerError { status: 500 }));
+
+        // Simulate one poll tick (matching spawn_route_poller behavior)
+        match fake_client.list_servable().await {
+            Ok(routes) => {
+                table.replace(routes).await;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "route poll failed; serving stale data");
+            }
+        }
+
+        // Stale data should still be served
         let stale = table.get(&sample_key()).await;
         assert!(stale.is_some());
         assert_eq!(stale.unwrap().model, "qwen2.5-7b");
