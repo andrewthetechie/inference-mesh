@@ -21,10 +21,6 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
-        .init();
-
     let args = Args::parse();
 
     let config = Config::load(&args.config)?;
@@ -36,9 +32,9 @@ async fn main() -> Result<()> {
         tracing_subscriber::EnvFilter::try_new(&config.log_level)
             .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"))
     };
-    let _ = tracing_subscriber::fmt()
+    tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .try_init();
+        .init();
 
     let backends_str = if config.backends.is_empty() {
         "none".to_string()

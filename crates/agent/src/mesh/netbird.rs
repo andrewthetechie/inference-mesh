@@ -152,12 +152,10 @@ impl MeshClient for NetbirdMeshClient {
         let inner = self.inner.lock().unwrap();
         let client = inner.as_ref().ok_or(MeshError::NotConnected)?;
         let target = format!("127.0.0.1:{loopback_port}");
-        client
+        let mesh_port = client
             .start_reverse_proxy(0, &target)
             .map_err(|e| MeshError::Other(e.to_string()))?;
-        // netbird-embed stub doesn't return the bound port; use 0 to indicate
-        // OS-assigned. The real NetBird client returns the actual mesh port.
-        Ok(0)
+        Ok(mesh_port)
     }
 
     async fn stop(&self) -> Result<(), MeshError> {
