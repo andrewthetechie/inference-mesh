@@ -66,7 +66,6 @@ async fn main() -> Result<()> {
     let route_table = RouteTable::new(route_client);
     spawn_route_poller(route_table.clone(), config.route_poll_interval_secs);
 
-
     // Start axum HTTP server
     let listener = tokio::net::TcpListener::bind(&config.bind).await?;
     tracing::info!(bind = %config.bind, "HTTP server listening");
