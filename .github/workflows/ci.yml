@@ -30,6 +30,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets --all-features -- -D warnings
 
@@ -57,6 +60,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --all --all-features
 
@@ -66,6 +72,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --all --all-features
 
@@ -109,15 +118,29 @@ jobs:
             runner: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-latest
+            # ADR-0002: cross-compiling netbird-embed Go .so from x86_64→aarch64
+            # fails (openssl-sys sysroot / cgo cross-link). Mitigated with
+            # continue-on-error until native aarch64 runner is available.
+            continue-on-error: true
           - target: x86_64-apple-darwin
             runner: macos-latest
+            # ADR-0002: netbird-embed only supports Linux-x86_64 and macOS-arm64;
+            # x86_64-apple-darwin (Intel macOS) may fail to link the Go .so.
+            continue-on-error: true
           - target: aarch64-apple-darwin
             runner: macos-latest
+    # NOTE: ADR-0002 cross-compile finding — cross-compiling the netbird Go .so
+    # from macOS→Linux fails (openssl-sys sysroot). Only native target builds are
+    # guaranteed to link. If a cross target cannot link after netbird-embed lands,
+    # switch it to a native runner or mark that matrix entry continue-on-error: true.
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
@@ -127,7 +150,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu
       - name: Build agent (cross-compile target)
-        run: cargo build --package agent --target ${{ matrix.target }}
+        continue-on-error: ${{ matrix.continue-on-error }}
+        run: cargo build --package agent --features netbird --target ${{ matrix.target }}
 
   deny:
     name: Dependency audit

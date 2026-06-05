@@ -1,0 +1,21 @@
+# inference-mesh Worker Agent configuration
+# Copy this file to agent.toml and fill in your values.
+# Store with mode 0600: chmod 0600 agent.toml
+
+control_plane_url     = "https://cp.example.com"
+control_plane_token   = "ri_live_..."
+netbird_management_url = "https://netbird.example.com"
+host                  = "strix"
+log_level             = "info"
+
+[[backends]]
+name  = "llamacpp-7b"
+type  = "llamacpp"
+port  = 8081
+model = "qwen2.5-7b"
+
+[[backends]]
+name  = "vllm-70b"
+type  = "vllm"
+port  = 8082
+model = "llama3-70b"
