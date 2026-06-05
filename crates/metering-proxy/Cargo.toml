@@ -18,6 +18,9 @@ common = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 axum = { workspace = true }
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["io"] }
+http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 tower = { workspace = true }
@@ -45,3 +48,4 @@ netbird = ["dep:netbird-embed"]
 [dev-dependencies]
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
