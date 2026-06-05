@@ -1,33 +1,69 @@
 use anyhow::Result;
 use clap::Parser;
+use metering_proxy::config::Config;
+use metering_proxy::mesh::{DummyMeshClient, MeshClient};
 
 #[derive(Parser, Debug)]
 #[command(name = "metering-proxy", about = "inference-mesh metering proxy")]
 struct Args {
     #[arg(long, env = "IM_CONFIG", default_value = "metering-proxy.toml")]
     config: String,
-
-    #[arg(long, env = "IM_BIND", default_value = "0.0.0.0:8081")]
-    bind: String,
-
-    #[arg(
-        long,
-        env = "IM_CONTROL_PLANE_URL",
-        default_value = "http://localhost:8080"
-    )]
-    control_plane_url: String,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let args = Args::parse();
+
+    let config = Config::load(&args.config)?;
+    config.validate().map_err(|e| anyhow::anyhow!("{}", e))?;
+
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(filter)
         .json()
         .init();
 
-    let _args = Args::parse();
+    tracing::info!(
+        bind = %config.bind,
+        device = %config.device_name,
+        "inference-mesh metering-proxy starting"
+    );
 
-    tracing::info!("inference-mesh metering-proxy starting");
+    // Connect to NetBird mesh
+    let mesh: Box<dyn MeshClient> = Box::new(DummyMeshClient::new());
+
+    mesh.connect(Some(&config.netbird_setup_key)).await.map_err(|e| {
+        tracing::error!(error = %e, "failed to connect to NetBird mesh");
+        anyhow::anyhow!("mesh connect failed: {}", e)
+    })?;
+
+    let mesh_ip = mesh.mesh_ip().map_err(|e| {
+        tracing::error!(error = %e, "failed to get mesh IP");
+        anyhow::anyhow!("mesh_ip failed: {}", e)
+    })?;
+
+    tracing::info!(mesh_ip = %mesh_ip, "connected to NetBird mesh");
+
+    // Start axum HTTP server
+    let listener = tokio::net::TcpListener::bind(&config.bind).await?;
+    tracing::info!(bind = %config.bind, "HTTP server listening");
+
+    // Placeholder route — future issues will add the actual proxy handler.
+    let app = axum::Router::new();
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+
+    mesh.stop().await.ok();
 
     Ok(())
+}
+
+async fn shutdown_signal() {
+    tokio::signal::ctrl_c()
+        .await
+        .expect("failed to listen for ctrl-c");
+    tracing::info!("shutdown signal received");
 }
