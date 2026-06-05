@@ -1,7 +1,11 @@
+use std::sync::Arc;
+
 use anyhow::Result;
 use clap::Parser;
 use metering_proxy::config::Config;
 use metering_proxy::mesh::{DummyMeshClient, MeshClient};
+use metering_proxy::route_client::ReqwestRouteClient;
+use metering_proxy::routetable::{spawn_route_poller, RouteTable};
 #[cfg(feature = "netbird")]
 use metering_proxy::mesh::NetbirdMeshClient;
 
@@ -54,12 +58,19 @@ async fn main() -> Result<()> {
 
     tracing::info!(mesh_ip = %mesh_ip, "connected to NetBird mesh");
 
+    // Route table with background polling
+    let route_client = Arc::new(ReqwestRouteClient::new(
+        &config.control_plane_url,
+        reqwest::Client::new(),
+    ));
+    let route_table = RouteTable::new(route_client);
+    spawn_route_poller(route_table.clone(), config.route_poll_interval_secs);
+
     // Start axum HTTP server
     let listener = tokio::net::TcpListener::bind(&config.bind).await?;
     tracing::info!(bind = %config.bind, "HTTP server listening");
 
-    // Placeholder route — future issues will add the actual proxy handler.
-    let app = axum::Router::new();
+    let app = axum::Router::new().with_state(route_table);
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

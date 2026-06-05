@@ -97,27 +97,39 @@ impl RouteClient for ReqwestRouteClient {
 /// In-memory test double for [`RouteClient`].
 pub struct FakeRouteClient {
     routes: Mutex<Vec<ServableRoute>>,
+    failure: Mutex<Option<RouteClientError>>,
 }
 
 impl FakeRouteClient {
     pub fn new(routes: Vec<ServableRoute>) -> Self {
         Self {
             routes: Mutex::new(routes),
+            failure: Mutex::new(None),
         }
     }
 
     pub fn set_routes(&self, routes: Vec<ServableRoute>) {
         *self.routes.lock().unwrap() = routes;
     }
+
+    pub fn set_failure(&self, err: Option<RouteClientError>) {
+        *self.failure.lock().unwrap() = err;
+    }
 }
 
 #[async_trait]
 impl RouteClient for FakeRouteClient {
     async fn list_servable(&self) -> Result<Vec<ServableRoute>, RouteClientError> {
+        if let Some(err) = self.failure.lock().unwrap().take() {
+            return Err(err);
+        }
         Ok(self.routes.lock().unwrap().clone())
     }
 
     async fn get_servable_one(&self, key: &RouteKey) -> Result<Option<ServableRoute>, RouteClientError> {
+        if let Some(err) = self.failure.lock().unwrap().take() {
+            return Err(err);
+        }
         let routes = self.routes.lock().unwrap();
         Ok(routes
             .iter()
