@@ -25,6 +25,7 @@ const BACKOFF_MAX: Duration = Duration::from_secs(60);
 const BACKOFF_JITTER_MAX: Duration = Duration::from_secs(1);
 
 /// Interval between connectivity health checks when the agent is healthy.
+#[allow(dead_code)]
 const HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Callback for reporting backoff delays (used by tests).
@@ -32,6 +33,10 @@ const HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 pub trait BackoffCallback: Send + Sync {
     async fn on_backoff(&self, delay: Duration);
 }
+
+/// Concrete type alias for the agent using a dynamic dispatch mesh client.
+/// Used by `main.rs` to wire the real (or fake) mesh client into the supervisor.
+pub type AgentHandle = Agent<Box<dyn MeshClient>>;
 
 /// Supervisor that owns the agent's full lifecycle.
 pub struct Agent<M: MeshClient> {
@@ -46,6 +51,26 @@ pub struct Agent<M: MeshClient> {
     /// Optional shutdown receiver. When provided, takes precedence over
     /// the global shutdown signal. Used for test isolation.
     pub shutdown_rx: Option<tokio::sync::watch::Receiver<bool>>,
+}
+
+// Blanket impl: Box<dyn MeshClient> satisfies MeshClient bound.
+#[async_trait::async_trait]
+impl MeshClient for Box<dyn MeshClient> {
+    async fn connect(&self, setup_key: Option<&str>) -> Result<(), crate::mesh::MeshError> {
+        (**self).connect(setup_key).await
+    }
+
+    fn mesh_ip(&self) -> Result<std::net::IpAddr, crate::mesh::MeshError> {
+        (**self).mesh_ip()
+    }
+
+    async fn start_reverse_proxy(&self, loopback_port: u16) -> Result<u16, crate::mesh::MeshError> {
+        (**self).start_reverse_proxy(loopback_port).await
+    }
+
+    async fn stop(&self) -> Result<(), crate::mesh::MeshError> {
+        (**self).stop().await
+    }
 }
 
 impl<M: MeshClient> Agent<M> {

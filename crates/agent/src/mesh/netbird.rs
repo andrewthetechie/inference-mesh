@@ -58,6 +58,7 @@ use netbird_embed::{Client, ClientOptions};
 use super::{MeshClient, MeshError};
 
 /// Default path where netbird-embed persists the node identity.
+#[allow(dead_code)]
 const NETBIRD_CONFIG_PATH: &str = ".netbird/config.json";
 
 /// Real mesh client backed by `netbird-embed` (ADR-0002).
@@ -84,6 +85,7 @@ impl NetbirdMeshClient {
     }
 
     /// Check whether a stored NetBird identity exists at the default path.
+    #[allow(dead_code)]
     fn has_stored_identity() -> bool {
         let mut path = PathBuf::from(std::env::var("HOME").unwrap_or_default());
         path.push(NETBIRD_CONFIG_PATH);

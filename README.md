@@ -68,3 +68,13 @@ The service uses `DATABASE_URL` from `.env.example`. Copy it to `.env` and adjus
 
 > Status: pre-implementation. The architecture and MVP scope are defined; code has not been
 > written yet.
+
+### Run the Agent
+
+Copy `agent.toml.example` to `agent.toml`, fill in your values, and run:
+
+```bash
+cargo run -p agent -- --config agent.toml.example
+```
+
+See [`agent.toml.example`](agent.toml.example) for the full configuration schema.

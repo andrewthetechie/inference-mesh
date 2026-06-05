@@ -59,6 +59,7 @@ struct EnrollResponse {
 
 /// Generic error response from the control plane.
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)]
 struct ErrorResponse {
     #[allow(dead_code)]
     error: Option<String>,
