@@ -65,6 +65,9 @@ config = "0.14"
 # Time
 chrono = { version = "0.4", features = ["serde"] }
 
+# URL
+percent-encoding = "2.3"
+
 # Testing
 tempfile = "3"
 
