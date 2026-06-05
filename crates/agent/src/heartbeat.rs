@@ -41,6 +41,7 @@ impl HealthProbe for crate::health::HealthProber {
 }
 
 /// A future that never resolves — used as a placeholder select! branch.
+#[allow(dead_code)]
 fn never() -> impl Future<Output = ()> + Send + Sync + 'static {
     std::future::pending()
 }

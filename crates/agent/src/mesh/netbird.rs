@@ -58,6 +58,7 @@ use netbird_embed::{Client, ClientOptions};
 use super::{MeshClient, MeshError};
 
 /// Default path where netbird-embed persists the node identity.
+#[allow(dead_code)]
 const NETBIRD_CONFIG_PATH: &str = ".netbird/config.json";
 
 /// Real mesh client backed by `netbird-embed` (ADR-0002).
@@ -84,6 +85,7 @@ impl NetbirdMeshClient {
     }
 
     /// Check whether a stored NetBird identity exists at the default path.
+    #[allow(dead_code)]
     fn has_stored_identity() -> bool {
         let mut path = PathBuf::from(std::env::var("HOME").unwrap_or_default());
         path.push(NETBIRD_CONFIG_PATH);
@@ -150,10 +152,12 @@ impl MeshClient for NetbirdMeshClient {
         let inner = self.inner.lock().unwrap();
         let client = inner.as_ref().ok_or(MeshError::NotConnected)?;
         let target = format!("127.0.0.1:{loopback_port}");
-        let mesh_port = client
+        client
             .start_reverse_proxy(0, &target)
             .map_err(|e| MeshError::Other(e.to_string()))?;
-        Ok(mesh_port)
+        // netbird-embed stub doesn't return the bound port; use 0 to indicate
+        // OS-assigned. The real NetBird client returns the actual mesh port.
+        Ok(0)
     }
 
     async fn stop(&self) -> Result<(), MeshError> {

@@ -12,7 +12,7 @@ dependencies = [
  "clap",
  "common",
  "config",
-"netbird-embed",
+ "netbird-embed",
  "rand 0.8.6",
  "reqwest",
  "serde",
