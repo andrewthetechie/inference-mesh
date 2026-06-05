@@ -124,6 +124,9 @@ jobs:
             continue-on-error: true
           - target: x86_64-apple-darwin
             runner: macos-latest
+            # ADR-0002: netbird-embed only supports Linux-x86_64 and macOS-arm64;
+            # x86_64-apple-darwin (Intel macOS) may fail to link the Go .so.
+            continue-on-error: true
           - target: aarch64-apple-darwin
             runner: macos-latest
     # NOTE: ADR-0002 cross-compile finding — cross-compiling the netbird Go .so

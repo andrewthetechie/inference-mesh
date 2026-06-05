@@ -108,15 +108,7 @@ impl NetbirdMeshClient {
             device_name: Some(self.host.clone()),
             ..Default::default()
         }
-    }
-
-    /// Find an available ephemeral port by binding a UDP socket to port 0.
-    fn find_available_port() -> u16 {
-        std::net::UdpSocket::bind("127.0.0.1:0")
-            .and_then(|s| s.local_addr())
-            .map(|a| a.port())
-            .unwrap_or(0)
-    }
+   }
 }
 
 #[async_trait]
@@ -124,12 +116,7 @@ impl MeshClient for NetbirdMeshClient {
     async fn connect(&self, setup_key: Option<&str>) -> Result<(), MeshError> {
         let opts = match setup_key {
             Some(key) => self.enroll_opts(key),
-            None => {
-                if !Self::has_stored_identity() {
-                    return Err(MeshError::NeedsEnrollment);
-                }
-                self.reconnect_opts()
-            }
+            None => self.reconnect_opts(),
         };
 
         let client = Client::new(opts).map_err(|e| MeshError::Other(e.to_string()))?;
@@ -162,10 +149,9 @@ impl MeshClient for NetbirdMeshClient {
     async fn start_reverse_proxy(&self, loopback_port: u16) -> Result<u16, MeshError> {
         let inner = self.inner.lock().unwrap();
         let client = inner.as_ref().ok_or(MeshError::NotConnected)?;
-        let mesh_port = Self::find_available_port();
         let target = format!("127.0.0.1:{loopback_port}");
-        client
-            .start_reverse_proxy(mesh_port, &target)
+        let mesh_port = client
+            .start_reverse_proxy(0, &target)
             .map_err(|e| MeshError::Other(e.to_string()))?;
         Ok(mesh_port)
     }
@@ -203,12 +189,6 @@ mod tests {
     async fn stop_without_connect_is_ok() {
         let client = NetbirdMeshClient::new("https://netbird.example.com", "test-host");
         assert!(client.stop().await.is_ok());
-    }
-
-    #[test]
-    fn find_available_port_returns_nonzero() {
-        let port = NetbirdMeshClient::find_available_port();
-        assert!(port > 0, "expected a non-zero ephemeral port");
     }
 
     /// Manual integration test: connect to a real NetBird mesh, verify mesh IP,
