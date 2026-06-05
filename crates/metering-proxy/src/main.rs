@@ -70,7 +70,9 @@ async fn main() -> Result<()> {
     let listener = tokio::net::TcpListener::bind(&config.bind).await?;
     tracing::info!(bind = %config.bind, "HTTP server listening");
 
-    let app = axum::Router::new().with_state(route_table);
+    let app = axum::Router::new()
+        .fallback(metering_proxy::routing::route_handler)
+        .with_state(route_table);
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

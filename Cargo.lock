@@ -1447,6 +1447,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "netbird-embed",
+ "percent-encoding",
  "prometheus",
  "reqwest",
  "serde",
