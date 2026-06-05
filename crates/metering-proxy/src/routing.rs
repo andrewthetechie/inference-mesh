@@ -222,13 +222,14 @@ mod tests {
     }
 
     #[test]
-    fn parse_query_string_preserved_in_path() {
-        // parse_route_path only sees the path (axum strips query).
-        // Verify that the path portion before '?' is parsed correctly.
-        let result = parse_route_path("/alice/strix/llamacpp-7b/v1/chat/completions");
+    fn parse_query_string_preserved_in_remainder() {
+        let result = parse_route_path("/alice/strix/llamacpp-7b/v1/chat/completions?model=qwen");
         assert!(result.is_some());
-        let (_key, remainder) = result.unwrap();
-        assert_eq!(remainder, "/v1/chat/completions");
+        let (key, remainder) = result.unwrap();
+        assert_eq!(key.contributor, "alice");
+        assert_eq!(key.host, "strix");
+        assert_eq!(key.backend, "llamacpp-7b");
+        assert_eq!(remainder, "/v1/chat/completions?model=qwen");
     }
 
     #[test]
