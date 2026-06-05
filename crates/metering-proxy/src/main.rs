@@ -2,6 +2,8 @@ use anyhow::Result;
 use clap::Parser;
 use metering_proxy::config::Config;
 use metering_proxy::mesh::{DummyMeshClient, MeshClient};
+#[cfg(feature = "netbird")]
+use metering_proxy::mesh::NetbirdMeshClient;
 
 #[derive(Parser, Debug)]
 #[command(name = "metering-proxy", about = "inference-mesh metering proxy")]
@@ -31,6 +33,13 @@ async fn main() -> Result<()> {
     );
 
     // Connect to NetBird mesh
+    #[cfg(feature = "netbird")]
+    let mesh: Box<dyn MeshClient> = Box::new(NetbirdMeshClient::new(
+        &config.netbird_management_url,
+        &config.device_name,
+    ));
+
+    #[cfg(not(feature = "netbird"))]
     let mesh: Box<dyn MeshClient> = Box::new(DummyMeshClient::new());
 
     mesh.connect(Some(&config.netbird_setup_key)).await.map_err(|e| {
