@@ -1,8 +1,10 @@
-//! Mesh connectivity abstraction and test double.
+//! Mesh connectivity abstraction, real NetBird client, and test double.
 
 mod fake;
+mod netbird;
 
 pub use fake::FakeMeshClient;
+pub use netbird::NetbirdMeshClient;
 
 use async_trait::async_trait;
 use thiserror::Error;

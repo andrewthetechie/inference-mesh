@@ -118,6 +118,10 @@ jobs:
             runner: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-latest
+            # ADR-0002: cross-compiling netbird-embed Go .so from x86_64→aarch64
+            # fails (openssl-sys sysroot / cgo cross-link). Mitigated with
+            # continue-on-error until native aarch64 runner is available.
+            continue-on-error: true
           - target: x86_64-apple-darwin
             runner: macos-latest
           - target: aarch64-apple-darwin
@@ -143,6 +147,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu
       - name: Build agent (cross-compile target)
+        continue-on-error: ${{ matrix.continue-on-error }}
         run: cargo build --package agent --target ${{ matrix.target }}
 
   deny:

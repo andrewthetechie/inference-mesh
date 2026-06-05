@@ -12,6 +12,7 @@ dependencies = [
  "clap",
  "common",
  "config",
+ "netbird-embed",
  "reqwest",
  "serde",
  "serde_json",
@@ -1479,6 +1480,18 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "netbird-embed"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dca50534dfc1242fac6235b09fd98f6a4daccb8dd88f2a5f2400d87e1aa4c5d1"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
