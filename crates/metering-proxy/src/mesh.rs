@@ -31,6 +31,7 @@ pub trait MeshClient: Send + Sync {
 #[derive(Default)]
 pub struct DummyMeshClient;
 
+
 #[async_trait]
 impl MeshClient for DummyMeshClient {
     async fn connect(&self, _setup_key: Option<&str>) -> Result<(), MeshError> {
