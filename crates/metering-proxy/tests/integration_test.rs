@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::Router;
+use futures_util::{SinkExt, StreamExt};
 use metering_proxy::route_client::FakeRouteClient;
 use metering_proxy::routing::route_handler;
 use metering_proxy::routetable::RouteTable;
@@ -191,6 +192,61 @@ async fn non_servable_route_returns_503() {
         .unwrap();
 
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn websocket_echo_through_proxy() {
+    use tokio_tungstenite::tungstenite::Message;
+
+    // Upstream: a plain TCP server that speaks WebSocket via tokio-tungstenite.
+    // Echoes every message back to the sender.
+    let upstream_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = upstream_listener.accept().await {
+            tokio::spawn(async move {
+                let ws = tokio_tungstenite::accept_async(stream)
+                    .await
+                    .expect("ws accept failed");
+                let (write, read) = ws.split();
+                read.forward(write).await.ok();
+            });
+        }
+    });
+
+    // Proxy pointed at the upstream echo server.
+    let route = test_route(
+        &upstream_addr.ip().to_string(),
+        upstream_addr.port(),
+    );
+    let fake_client = Arc::new(FakeRouteClient::new(vec![route]));
+    let table = RouteTable::new(fake_client);
+
+    let proxy_app = Router::new().fallback(route_handler).with_state(table);
+    let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(proxy_listener, proxy_app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Connect to the proxy over WebSocket.
+    let ws_url = format!("ws://{proxy_addr}/alice/gpu-01/llamacpp-7b/ws");
+    let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url)
+        .await
+        .expect("ws connect through proxy failed");
+
+    // Send a text message and verify the echo arrives back unchanged.
+    ws.send(Message::text("hello proxy")).await.unwrap();
+    let reply = ws.next().await.unwrap().unwrap();
+    assert_eq!(reply, Message::text("hello proxy"), "first echo mismatch");
+
+    ws.send(Message::text("world")).await.unwrap();
+    let reply = ws.next().await.unwrap().unwrap();
+    assert_eq!(reply, Message::text("world"), "second echo mismatch");
+
+    ws.close(None).await.ok();
 }
 
 #[tokio::test]
