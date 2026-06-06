@@ -62,6 +62,8 @@ See [`agent.toml.example`](agent.toml.example) for the full configuration schema
 
 ## Deployment
 
+- [`docs/ops/netbird-bootstrap.md`](docs/ops/netbird-bootstrap.md) — one-time runbook: mint the NetBird management PAT for the control-plane and the long-lived setup key for the metering-proxy.
+
 ### Full stack with docker-compose
 
 ```bash
