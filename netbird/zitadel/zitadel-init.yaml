@@ -1,0 +1,12 @@
+# Zitadel init configuration template
+#
+# This file documents the Zitadel initialization parameters.
+# Zitadel is configured via CLI flags in compose.netbird.yml;
+# this file exists as a reference for the operator.
+#
+# Required secrets (keep out of VCS):
+#   ZITADEL_MASTERKEY     — symmetric encryption key for Zitadel
+#                           Generate: openssl rand -base64 64
+#   ZITADEL_ADMIN_PASSWORD — password for the initial admin user
+#
+# See compose.netbird.yml for the full service definition.

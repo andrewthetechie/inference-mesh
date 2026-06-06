@@ -27,3 +27,6 @@ context/
 node_modules/
 package.json
 package-lock.json
+
+# Zitadel secrets
+netbird/zitadel/masterkey

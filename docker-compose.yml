@@ -11,6 +11,9 @@
 # WARNING: The public endpoint is UNAUTHENTICATED for MVP.
 # Restrict access via firewall / cloud security groups.
 
+include:
+  - compose.netbird.yml
+
 services:
   # ---------------------------------------------------------------------------
   # Traefik — TLS termination + path-based routing
