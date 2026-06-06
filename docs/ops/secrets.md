@@ -29,7 +29,7 @@ Docker Compose reads `.env` automatically and substitutes `${VAR}` references in
 | Secret | Env var / file | Authorized consumer | Injected via |
 |--------|----------------|---------------------|--------------|
 | NetBird management PAT | `IM_NETBIRD_TOKEN` | **control-plane** only | `.env` |
-| Central proxy NetBird setup key | `IM_NETBIRD_SETUP_KEY` | **metering-proxy** only | `.env` → `metering-proxy.toml` |
+| Central proxy NetBird setup key | `IM_NETBIRD_SETUP_KEY` | **metering-proxy** only | `.env` |
 | Flat-file token store | `tokens.toml` | **control-plane** only | Volume mount `:ro`, mode `0600` |
 | Postgres credentials | `POSTGRES_USER`, `POSTGRES_PASSWORD` | **postgres** only | `.env` / compose `environment:` |
 | ACME email | `ACME_EMAIL` | **traefik** only | `.env` |
