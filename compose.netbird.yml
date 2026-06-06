@@ -8,7 +8,7 @@ services:
   # CockroachDB — Zitadel datastore (internal only, port unpublished)
   # ---------------------------------------------------------------------------
   zitadel_db:
-    image: cockroachdb/cockroach:latest
+    image: cockroachdb/cockroach:v23.2.5
     command: start-single-node --insecure
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8080/health?ready=1"]
@@ -25,9 +25,8 @@ services:
   # Zitadel — Identity Provider for NetBird management API
   # ---------------------------------------------------------------------------
   zitadel:
-    image: zitadel/zitadel:stable
+    image: zitadel/zitadel:v2.55.0
     command: >-
-      --masterkey ${ZITADEL_MASTERKEY}
       --parentdomain ${ZITADEL_EXTERNAL_DOMAIN}
       --firstinstance.FirstInstanceOrgName first-instance
       --firstinstance.FirstInstanceOrgDomain ${ZITADEL_EXTERNAL_DOMAIN}
