@@ -59,12 +59,12 @@ services:
   # Mgmt-init — renders management.json from template via envsubst
   # ---------------------------------------------------------------------------
   mgmt_init:
-    image: busybox:latest
+    image: alpine:latest
     volumes:
       - ./netbird/management.json.tmpl:/tmp/management.json.tmpl:ro
       - im_netbird_mgmt_config:/config
     command: >-
-      sh -c "envsubst < /tmp/management.json.tmpl > /config/management.json"
+      sh -c "apk add --no-cache gettext > /dev/null 2>&1 && envsubst < /tmp/management.json.tmpl > /config/management.json"
     environment:
       - NETBIRD_DOMAIN=${NETBIRD_DOMAIN:-netbird.example.com}
       - ZITADEL_EXTERNAL_DOMAIN=${ZITADEL_EXTERNAL_DOMAIN}
