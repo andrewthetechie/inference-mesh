@@ -50,7 +50,50 @@ and Grafana.
 - [`docs/prd/`](docs/prd/) — MVP product requirements, one per workstream.
 - [`docs/plans/path-to-mvp.md`](docs/plans/path-to-mvp.md) — implementation order.
 
-## Local development
+## Run the Agent
+
+Copy `agent.toml.example` to `agent.toml`, fill in your values, and run:
+
+```bash
+cargo run -p agent -- --config agent.toml.example
+```
+
+See [`agent.toml.example`](agent.toml.example) for the full configuration schema.
+
+## Deployment
+
+### Full stack with docker-compose
+
+```bash
+# 1. Copy and configure environment variables
+cp .env.example .env
+# Edit .env with your values (ACME_EMAIL, NetBird keys, etc.)
+
+# 2. Copy and configure metering-proxy
+cp metering-proxy.toml.example metering-proxy.toml
+# Edit metering-proxy.toml (or override via IM_* env vars in .env)
+
+# 3. Create tokens.toml for control-plane (flat-file auth)
+# See crates/control-plane/docs/ for the tokens.toml format
+
+# 4. Update the Traefik hostname in docker-compose.yml
+#    Replace remoteinf.company.tld with your domain
+
+# 5. Start the stack
+docker compose up --build
+```
+
+The stack includes:
+- **Traefik** — TLS termination (Let's Encrypt) + HTTP→HTTPS redirect
+- **metering-proxy** — routing proxy behind Traefik on port 8081
+- **control-plane** — registry + identity on internal network only
+- **Postgres** — route storage on internal network only
+
+> **WARNING:** The public endpoint is **unauthenticated** for MVP. Restrict access
+> via firewall rules, cloud security groups, or IP allowlists. Authentication
+> (Authentik/OIDC) is planned for post-MVP.
+
+### Local development (control-plane only)
 
 Start a local Postgres instance:
 
@@ -65,16 +108,3 @@ cargo run -p control-plane
 ```
 
 The service uses `DATABASE_URL` from `.env.example`. Copy it to `.env` and adjust if needed.
-
-> Status: pre-implementation. The architecture and MVP scope are defined; code has not been
-> written yet.
-
-### Run the Agent
-
-Copy `agent.toml.example` to `agent.toml`, fill in your values, and run:
-
-```bash
-cargo run -p agent -- --config agent.toml.example
-```
-
-See [`agent.toml.example`](agent.toml.example) for the full configuration schema.

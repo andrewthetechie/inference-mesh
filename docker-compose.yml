@@ -1,12 +1,52 @@
+# inference-mesh central stack (MVP)
+#
+# Architecture:
+#   Internet -> Traefik (:80/:443) -> metering-proxy (:8081)
+#                                           -> control-plane (:8080) [im-internal]
+#
+# Networks:
+#   traefik-public  - Traefik + metering-proxy (ingress)
+#   im-internal     - control-plane + metering-proxy + postgres (unpublished APIs)
+#
+# WARNING: The public endpoint is UNAUTHENTICATED for MVP.
+# Restrict access via firewall / cloud security groups.
+
 services:
+  # ---------------------------------------------------------------------------
+  # Traefik — TLS termination + path-based routing
+  # ---------------------------------------------------------------------------
+  traefik:
+    image: traefik:v3.2
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entrypoint.scheme=https"
+      - "--certificatesresolvers.le.acme.httpchallenge=true"
+      - "--certificatesresolvers.le.acme.httpchallenge.entrypoint=web"
+      - "--certificatesresolvers.le.acme.email=${ACME_EMAIL}"
+      - "--certificatesresolvers.le.acme.storage=/etc/traefik/acme/acme.json"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - im_traefik_acme:/etc/traefik/acme
+    networks:
+      - traefik-public
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Postgres — route registry (internal only, port unpublished)
+  # ---------------------------------------------------------------------------
   postgres:
     image: postgres:16
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: inference_mesh
-    ports:
-      - "5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d inference_mesh"]
       interval: 2s
@@ -14,6 +54,83 @@ services:
       retries: 10
     volumes:
       - im_pgdata:/var/lib/postgresql/data
+    networks:
+      - im-internal
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Control-plane — registry + identity (internal only)
+  # ---------------------------------------------------------------------------
+  control-plane:
+    build:
+      context: .
+      dockerfile: crates/control-plane/Dockerfile
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/inference_mesh
+      RUST_LOG: ${RUST_LOG:-info}
+      IM_BIND: 0.0.0.0:8080
+      IM_TOKENS_FILE: /app/tokens.toml
+      IM_NETBIRD_API_URL: ${IM_NETBIRD_API_URL:-}
+      IM_NETBIRD_TOKEN: ${IM_NETBIRD_TOKEN:-}
+      IM_NETBIRD_GROUP: ${IM_NETBIRD_GROUP:-}
+    volumes:
+      - ./tokens.toml:/app/tokens.toml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - im-internal
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Metering-proxy — routing proxy (behind Traefik)
+  #
+  # Traefik labels route all traffic on remoteinf.company.tld to port 8081.
+  # No response buffering — streaming/SSE/WebSocket preserved by default.
+  # ---------------------------------------------------------------------------
+  metering-proxy:
+    build:
+      context: .
+      dockerfile: crates/metering-proxy/Dockerfile
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      IM_CONFIG: /app/metering-proxy.toml
+      IM_CONTROL_PLANE_URL: http://control-plane:8080
+      IM_NETBIRD_SETUP_KEY: ${IM_NETBIRD_SETUP_KEY}
+      IM_NETBIRD_MANAGEMENT_URL: ${IM_NETBIRD_MANAGEMENT_URL}
+      IM_BIND: 0.0.0.0:8081
+      IM_DEVICE_NAME: metering-proxy
+    volumes:
+      - ./metering-proxy.toml:/app/metering-proxy.toml:ro
+    depends_on:
+      - control-plane
+    networks:
+      - traefik-public
+      - im-internal
+    restart: unless-stopped
+    labels:
+      # Expose to Traefik
+      - "traefik.enable=true"
+
+      # HTTPS router: all paths on remoteinf.company.tld -> metering-proxy
+      - "traefik.http.routers.metering-proxy.rule=Host(`remoteinf.company.tld`)"
+      - "traefik.http.routers.metering-proxy.entrypoints=websecure"
+      - "traefik.http.routers.metering-proxy.tls.certresolver=le"
+
+      # Service: loadbalancer to port 8081
+      - "traefik.http.routers.metering-proxy.service=metering-proxy-svc"
+      - "traefik.http.services.metering-proxy-svc.loadbalancer.server.port=8081"
+
+      # Streaming: no buffering (Traefik defaults — no middleware needed)
+      # If buffering is ever needed, add:
+      #   - "traefik.http.middlewares.no-buffer.buffering.maxmembodysize=0"
 
 volumes:
   im_pgdata:
+  im_traefik_acme:
+
+networks:
+  traefik-public:
+    driver: bridge
+  im-internal:
+    driver: bridge
