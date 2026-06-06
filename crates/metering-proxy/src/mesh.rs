@@ -28,13 +28,8 @@ pub trait MeshClient: Send + Sync {
 }
 
 /// Fake implementation of [`MeshClient`] for builds without the `netbird` feature.
+#[derive(Default)]
 pub struct DummyMeshClient;
-
-impl DummyMeshClient {
-    pub fn new() -> Self {
-        Self
-    }
-}
 
 #[async_trait]
 impl MeshClient for DummyMeshClient {

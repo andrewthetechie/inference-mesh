@@ -44,7 +44,7 @@ async fn main() -> Result<()> {
     ));
 
     #[cfg(not(feature = "netbird"))]
-    let mesh: Box<dyn MeshClient> = Box::new(DummyMeshClient::new());
+    let mesh: Box<dyn MeshClient> = Box::new(DummyMeshClient);
 
     mesh.connect(Some(&config.netbird_setup_key)).await.map_err(|e| {
         tracing::error!(error = %e, "failed to connect to NetBird mesh");

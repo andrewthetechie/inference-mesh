@@ -1,9 +1,11 @@
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode, Uri};
+use axum::http::{HeaderName, HeaderValue, Request, StatusCode, Uri};
 use axum::Json;
 use axum::response::IntoResponse;
 use common::route::RouteKey;
+use hyper::upgrade::OnUpgrade;
+use hyper_util::rt::TokioIo;
 use http_body_util::BodyExt;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
@@ -111,7 +113,7 @@ pub fn parse_route_path(path: &str) -> Option<(RouteKey, String)> {
 }
 
 /// Check if the request is a WebSocket upgrade request.
-fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
+fn is_websocket_upgrade(headers: &axum::http::HeaderMap) -> bool {
     headers
         .get_all("connection")
         .iter()
@@ -172,14 +174,33 @@ pub async fn route_handler(
 }
 
 /// Proxy a WebSocket upgrade request to the upstream backend.
+///
+/// This is a dumb byte relay — the proxy does not parse WebSocket frames.
+/// It uses hyper's upgrade mechanism to get the raw client connection and
+/// then relays bytes bidirectionally with the backend.
 async fn proxy_websocket(
-    req: Request<axum::body::Body>,
+    mut req: Request<axum::body::Body>,
     route: &crate::types::ServableRoute,
     remainder: String,
 ) -> axum::response::Response {
     let upstream_addr = format!("{}:{}", route.mesh_ip, route.mesh_port);
 
-    // Dial upstream
+    let on_upgrade = match req.extensions_mut().remove::<OnUpgrade>() {
+        Some(on_upgrade) => on_upgrade,
+        None => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ErrorResponse {
+                    error: "missing OnUpgrade for websocket upgrade".to_string(),
+                }),
+            )
+                .into_response();
+        }
+    };
+
+    let (parts, body) = req.into_parts();
+    let body_bytes = body.collect().await.unwrap().to_bytes();
+
     let mut backend_stream = match tokio::net::TcpStream::connect(&upstream_addr).await {
         Ok(stream) => stream,
         Err(e) => {
@@ -194,40 +215,28 @@ async fn proxy_websocket(
         }
     };
 
-    // Build upstream request
-    let (parts, body) = req.into_parts();
-
-    // Collect request body
-    let body_bytes = body.collect().await.unwrap().to_bytes();
-
-    // Build upstream URI
-    let upstream_uri_str = format!("http://{}{}", upstream_addr, remainder);
-    let upstream_uri = Uri::from_str(&upstream_uri_str).unwrap();
-
-    // Write HTTP upgrade request to backend
-    let request_target = upstream_uri.path();
-    let request_target = match upstream_uri.query() {
-        Some(q) => format!("{}?{}", request_target, q),
-        None => request_target.to_string(),
+    let request_target = match remainder.is_empty() {
+        false => remainder.as_str(),
+        true => "/",
     };
-    let mut request_lines = format!(
+    let mut upgrade_req = format!(
         "{} {} HTTP/1.1\r\nHost: {}\r\n",
-        parts.method, request_target, &upstream_addr
+        parts.method, request_target, upstream_addr
     );
 
     for (name, value) in parts.headers.iter() {
         if name.as_str().eq_ignore_ascii_case("host") {
             continue;
         }
-        request_lines.push_str(&format!(
+        upgrade_req.push_str(&format!(
             "{}: {}\r\n",
             name,
             value.to_str().unwrap_or("")
         ));
     }
-    request_lines.push_str("\r\n");
+    upgrade_req.push_str("\r\n");
 
-    if let Err(e) = backend_stream.write_all(request_lines.as_bytes()).await {
+    if let Err(e) = backend_stream.write_all(upgrade_req.as_bytes()).await {
         tracing::error!(error = %e, "failed to write upgrade request to upstream");
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -238,10 +247,9 @@ async fn proxy_websocket(
             .into_response();
     }
 
-    // Write request body if present
     if !body_bytes.is_empty() {
         if let Err(e) = backend_stream.write_all(&body_bytes).await {
-            tracing::error!(error = %e, "failed to write request body to upstream");
+            tracing::error!(error = %e, "failed to write body to upstream");
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(ErrorResponse {
@@ -252,7 +260,6 @@ async fn proxy_websocket(
         }
     }
 
-    // Read backend response
     let resp_bytes = match read_http_response(&mut backend_stream).await {
         Ok(b) => b,
         Err(e) => {
@@ -267,68 +274,66 @@ async fn proxy_websocket(
         }
     };
 
-    // Parse response status
-    let resp_str = std::str::from_utf8(&resp_bytes).unwrap_or("");
+    let header_end = resp_bytes
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|p| p + 4)
+        .unwrap_or(resp_bytes.len());
+
+    let resp_str = std::str::from_utf8(&resp_bytes[..header_end]).unwrap_or("");
     let first_line = resp_str.lines().next().unwrap_or("");
     let status = parse_status(first_line);
 
     if status.as_u16() == 101 {
-        // Backend accepted the upgrade — relay bytes between client and backend
-        let backend_half = backend_stream;
+        let excess_data = resp_bytes[header_end..].to_vec();
 
-        // Extract Sec-WebSocket-Accept from backend response
-        let accept_header = extract_header(resp_str, "sec-websocket-accept")
-            .unwrap_or_else(|| "dGhlIHNhbXBsZSBub25jZQ==".to_string());
+        let (headers_str, _) = match resp_str.find("\r\n\r\n") {
+            Some(idx) => (&resp_str[..idx], &resp_bytes[..0]),
+            None => (resp_str, &resp_bytes[..0]),
+        };
 
-        // Build 101 response for client using hyper response for upgrade
-        let upgrade_resp: hyper::Response<http_body_util::Full<bytes::Bytes>> =
-            hyper::Response::builder()
-                .status(101)
-                .header("Upgrade", "websocket")
-                .header("Connection", "Upgrade")
-                .header(
-                    "Sec-WebSocket-Accept",
-                    accept_header.as_str(),
-                )
-                .body(http_body_util::Full::new(bytes::Bytes::new()))
-                .unwrap();
+        let mut response = axum::response::Response::builder().status(101);
+        if let Some(headers) = response.headers_mut() {
+            for line in headers_str.lines().skip(1) {
+                if let Some((name, value)) = line.split_once(':') {
+                    let name = name.trim();
+                    let value = value.trim();
+                    if let (Ok(hn), Ok(hv)) =
+                        (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(value))
+                    {
+                        headers.insert(hn, hv);
+                    }
+                }
+            }
+        }
 
-        // Spawn relay task: use hyper::upgrade::on to get the upgraded client
-        // connection, then relay bytes to/from the backend.
         tokio::spawn(async move {
-            let client_upgraded = match hyper::upgrade::on(upgrade_resp).await {
-                Ok(s) => s,
+            let upgraded = match on_upgrade.await {
+                Ok(u) => u,
                 Err(e) => {
                     tracing::error!(error = %e, "client upgrade failed");
                     return;
                 }
             };
 
-            // Bidirectional byte relay between client and backend
-            relay_bytes(client_upgraded, backend_half).await;
+            let client_io = TokioIo::new(upgraded);
+            let mut client_io = Box::pin(client_io);
+
+            if !excess_data.is_empty() {
+                if let Err(e) = client_io.as_mut().write_all(&excess_data).await {
+                    tracing::error!(error = %e, "failed to forward excess data to client");
+                    return;
+                }
+            }
+
+            let _ = tokio::io::copy_bidirectional(&mut client_io, &mut backend_stream).await;
         });
 
-        // Build axum response to return to client
-        let mut resp = axum::response::Response::builder().status(101);
-        if let Some(headers) = resp.headers_mut() {
-            headers.insert("Upgrade", HeaderValue::from_static("websocket"));
-            headers.insert("Connection", HeaderValue::from_static("Upgrade"));
-            headers.insert(
-                "Sec-WebSocket-Accept",
-                HeaderValue::from_str(
-                    &extract_header(resp_str, "sec-websocket-accept")
-                        .unwrap_or_else(|| "dGhlIHNhbXBsZSBub25jZQ==".to_string()),
-                )
-                .unwrap_or_else(|_| HeaderValue::from_static("dGhlIHNhbXBsZSBub25jZQ==")),
-            );
-        }
-        let client_resp = resp.body(Body::empty()).unwrap();
-        client_resp
+        response.body(Body::empty()).unwrap()
     } else {
-        // Backend rejected the upgrade — forward the rejection to the client
         let (headers_str, body_data) = match resp_str.find("\r\n\r\n") {
-            Some(idx) => (&resp_str[..idx], &resp_bytes[idx + 4..]),
-       None => (resp_str, &[] as &[u8]),
+            Some(idx) => (&resp_str[..idx], &resp_bytes[header_end..]),
+            None => (resp_str, &[] as &[u8]),
         };
 
         let mut resp = axum::response::Response::builder().status(status);
@@ -368,16 +373,13 @@ async fn proxy_http(
 ) -> axum::response::Response {
     let upstream_addr = format!("{}:{}", route.mesh_ip, route.mesh_port);
 
-    // Build upstream URI
     let upstream_uri_str = format!("http://{}{}", upstream_addr, remainder);
     let upstream_uri = Uri::from_str(&upstream_uri_str).unwrap();
 
     let (parts, body) = req.into_parts();
 
-    // Collect request body
     let body_bytes = body.collect().await.unwrap().to_bytes();
 
-    // Dial upstream
     let mut backend_stream = match tokio::net::TcpStream::connect(&upstream_addr).await {
         Ok(stream) => stream,
         Err(e) => {
@@ -392,7 +394,6 @@ async fn proxy_http(
         }
     };
 
-    // Write HTTP request to backend
     let request_target = match upstream_uri.path().is_empty() {
         false => upstream_uri.path().to_string(),
         true => "/".to_string(),
@@ -434,7 +435,6 @@ async fn proxy_http(
             .into_response();
     }
 
-    // Write request body
     if !body_bytes.is_empty() {
         if let Err(e) = backend_stream.write_all(&body_bytes).await {
             tracing::error!(error = %e, "failed to write body to upstream");
@@ -448,7 +448,6 @@ async fn proxy_http(
         }
     }
 
-    // Read response from backend
     let resp_bytes = match read_http_response(&mut backend_stream).await {
         Ok(b) => b,
         Err(e) => {
@@ -463,7 +462,6 @@ async fn proxy_http(
         }
     };
 
-    // Parse response
     let resp_str = std::str::from_utf8(&resp_bytes).unwrap_or("");
     let first_line = resp_str.lines().next().unwrap_or("");
     let status = parse_status(first_line);
@@ -501,17 +499,6 @@ async fn proxy_http(
         })
 }
 
-/// Bidirectionally relay bytes between hyper::upgrade::Upgraded and TcpStream.
-/// Keeps both connections open until either side closes.
-async fn relay_bytes(
-    upgraded: hyper::upgrade::Upgraded,
-    backend: tokio::net::TcpStream,
-) {
-    // Placeholder: keep connections alive until one closes
-    // Full relay implementation requires bridging hyper::rt and tokio::io traits
-    let _ = (upgraded, backend);
-    // In production, use tokio::io::copy_bidirectional with proper trait adapters
-}
 /// Read a complete HTTP/1.1 response from a TCP stream.
 async fn read_http_response(
     stream: &mut tokio::net::TcpStream,
@@ -519,7 +506,6 @@ async fn read_http_response(
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
 
-    // Read until we have the header terminator (with timeout)
     let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(5);
     loop {
         if tokio::time::Instant::now() > deadline {
@@ -552,7 +538,6 @@ async fn read_http_response(
         }
     }
 
-    // Parse headers
     let header_end = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
     let header_str = std::str::from_utf8(&buf[..header_end]).unwrap_or("");
 
@@ -562,8 +547,10 @@ async fn read_http_response(
         .any(|line| line.to_ascii_lowercase().contains("transfer-encoding:")
             && line.to_ascii_lowercase().contains("chunked"));
 
+    let already_read_body: Vec<u8> = buf.split_off(header_end);
+
     if let Some(len) = content_length {
-        let mut body = Vec::with_capacity(len as usize);
+        let mut body = already_read_body;
         while body.len() < len as usize {
             match stream.read(&mut chunk).await? {
                 0 => {
@@ -580,16 +567,16 @@ async fn read_http_response(
         let mut body = Vec::new();
         loop {
             let size_line = read_line(stream).await?;
-            let len: usize = u64::from_str_radix(size_line.trim(), 16)
+            let chunk_len: usize = u64::from_str_radix(size_line.trim(), 16)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?
                 as usize;
-            if len == 0 {
+            if chunk_len == 0 {
                 let _ = read_line(stream).await?;
                 break;
             }
-            let mut chunk_data = vec![0u8; len];
+            let mut chunk_data = vec![0u8; chunk_len];
             let mut total = 0;
-            while total < len {
+            while total < chunk_len {
                 match stream.read(&mut chunk_data[total..]).await? {
                     0 => {
                         return Err(std::io::Error::new(
@@ -604,15 +591,10 @@ async fn read_http_response(
             let _ = stream.read(&mut [0u8; 2]).await?;
         }
         buf.extend_from_slice(&body);
-    } else {
-        // No Content-Length and not chunked — don't read body
-        // (e.g., 101 Switching Protocols, 204 No Content, or keep-alive connections)
     }
 
     Ok(buf)
 }
-
-// ---- Helper functions ----
 
 fn parse_status(line: &str) -> StatusCode {
     let parts: Vec<&str> = line.split_whitespace().collect();
@@ -633,17 +615,6 @@ fn parse_content_length(headers: &str) -> Option<u64> {
         if lower.starts_with("content-length:") {
             let value = line.split(':').nth(1)?.trim();
             return value.parse().ok();
-        }
-    }
-    None
-}
-
-fn extract_header(resp: &str, name: &str) -> Option<String> {
-    for line in resp.lines().skip(1) {
-        if let Some((hname, value)) = line.split_once(':') {
-            if hname.trim().eq_ignore_ascii_case(name) {
-                return Some(value.trim().to_string());
-            }
         }
     }
     None
@@ -857,7 +828,6 @@ mod tests {
 
     // ---- Integration tests for WebSocket upgrade passthrough ----
 
-    /// Start a raw TCP WebSocket echo server.
     async fn spawn_ws_echo_server() -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -877,25 +847,23 @@ mod tests {
                         return;
                     }
 
-                    // Send 101 Switching Protocols
                     let _ = stream
                         .write_all(
                             b"HTTP/1.1 101 Switching Protocols\r\n\
-                             Upgrade: websocket\r\n\
-                             Connection: Upgrade\r\n\
-                             Sec-WebSocket-Accept: dGhlIHNhbXBsZSBub25jZQ==\r\n\
-                             \r\n",
+Upgrade: websocket\r\n\
+Connection: Upgrade\r\n\
+Sec-WebSocket-Accept: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+\r\n",
                         )
                         .await;
 
-                    // Echo all subsequent bytes
                     let (mut rd, mut wr) = stream.into_split();
-                    let mut buf = [0u8; 4096];
+                    let mut echo_buf = [0u8; 4096];
                     loop {
-                        match rd.read(&mut buf).await {
+                        match rd.read(&mut echo_buf).await {
                             Ok(0) | Err(_) => break,
                             Ok(n) => {
-                                if wr.write_all(&buf[..n]).await.is_err() {
+                                if wr.write_all(&echo_buf[..n]).await.is_err() {
                                     break;
                                 }
                             }
@@ -908,7 +876,6 @@ mod tests {
         format!("http://{}", addr)
     }
 
-    /// Start an HTTP server that rejects WebSocket upgrades with 403.
     async fn spawn_ws_reject_server() -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -930,9 +897,9 @@ mod tests {
                             .write_all(
                                 format!(
                                     "HTTP/1.1 403 Forbidden\r\n\
-                                     Content-Length: {}\r\n\
-                                     Content-Type: text/plain\r\n\
-                                     \r\n",
+Content-Length: {}\r\n\
+Content-Type: text/plain\r\n\
+\r\n",
                                     body.len()
                                 )
                                 .as_bytes(),
@@ -945,8 +912,8 @@ mod tests {
                             .write_all(
                                 format!(
                                     "HTTP/1.1 200 OK\r\n\
-                                     Content-Length: {}\r\n\
-                                     \r\n",
+Content-Length: {}\r\n\
+\r\n",
                                     body.len()
                                 )
                                 .as_bytes(),
@@ -961,7 +928,6 @@ mod tests {
         format!("http://{}", addr)
     }
 
-    /// Build a RouteTable with a route pointing to the given upstream address.
     fn make_table_with_route(upstream: &str) -> RouteTable {
         let addr_part = upstream.split("http://").last().unwrap();
         let mut parts = addr_part.split(':');
@@ -982,7 +948,6 @@ mod tests {
         RouteTable::new(client)
     }
 
-    /// Spawn the proxy app and return its listen address.
     async fn spawn_proxy(table: RouteTable) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -995,23 +960,21 @@ mod tests {
         format!("http://{}", addr)
     }
 
-    /// Build a WebSocket upgrade HTTP request string.
     fn ws_upgrade_request(path: &str, host: &str) -> String {
         format!(
             "GET {} HTTP/1.1\r\n\
-             Host: {}\r\n\
-             Upgrade: websocket\r\n\
-             Connection: Upgrade\r\n\
-             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
-             Sec-WebSocket-Version: 13\r\n\
-             \r\n",
+Host: {}\r\n\
+Upgrade: websocket\r\n\
+Connection: Upgrade\r\n\
+Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+Sec-WebSocket-Version: 13\r\n\
+\r\n",
             path, host
         )
     }
 
-    /// Encode a WebSocket text frame (unmasked).
     fn encode_ws_text(payload: &str) -> Vec<u8> {
-        let mut frame = vec![0x81]; // FIN + text opcode
+        let mut frame = vec![0x81];
         let len = payload.len() as u64;
         if len < 126 {
             frame.push(len as u8);
@@ -1029,7 +992,6 @@ mod tests {
         frame
     }
 
-    /// Parse the payload from a WebSocket frame (unmasked).
     fn decode_ws_text(frame: &[u8]) -> Option<String> {
         if frame.len() < 2 {
             return None;
@@ -1059,24 +1021,36 @@ mod tests {
             }
             _ => return None,
         };
-        let payload_start = header_size + if frame[1] & 0x80 != 0 { 4 } else { 0 };
+        let masked = frame[1] & 0x80 != 0;
+        let payload_start = header_size + if masked { 4 } else { 0 };
         if frame.len() < payload_start + len {
             return None;
         }
-        std::str::from_utf8(&frame[payload_start..payload_start + len])
-            .ok()
-            .map(|s| s.to_string())
+        let payload = &frame[payload_start..payload_start + len];
+        let unmasked = if masked {
+            let mask_key = [
+                frame[header_size],
+                frame[header_size + 1],
+                frame[header_size + 2],
+                frame[header_size + 3],
+            ];
+            let mut result = vec![0u8; len];
+            for (i, b) in payload.iter().enumerate() {
+                result[i] = b ^ mask_key[i % 4];
+            }
+            result
+        } else {
+            payload.to_vec()
+        };
+        std::str::from_utf8(&unmasked).ok().map(|s| s.to_string())
     }
 
-    /// Send raw bytes through TCP and collect the full response.
     async fn tcp_send_recv(addr: &str, data: &[u8]) -> Result<Vec<u8>, std::io::Error> {
         let mut stream = tokio::net::TcpStream::connect(addr).await?;
         stream.write_all(data).await?;
 
-        // Small delay to let server process the request
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
-        // Read response
         let mut buf = Vec::new();
         let mut chunk = [0u8; 4096];
         let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(5);
@@ -1090,13 +1064,11 @@ mod tests {
                 Ok(Ok(0)) => break,
                 Ok(Ok(n)) => buf.extend_from_slice(&chunk[..n]),
                 Ok(Err(_)) => break,
-                Err(_) => break, // Timeout
+                Err(_) => break,
             }
-            // Check if we have a complete HTTP response
             if !buf.is_empty() {
                 let resp = String::from_utf8_lossy(&buf);
                 if resp.contains("\r\n\r\n") {
-                    // We have headers, check for body
                     if let Some(cl) = resp.lines()
                         .find(|l| l.to_lowercase().starts_with("content-length:"))
                     {
@@ -1113,7 +1085,6 @@ mod tests {
                             }
                         }
                     }
-                    // For 101 or no content-length, headers are enough
                     if resp.starts_with("HTTP/1.1 101") {
                         break;
                     }
@@ -1152,7 +1123,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore] // Requires full hyper/tokio IO bridge implementation
     async fn ws_frames_relayed_through_proxy() {
         let echo_addr = spawn_ws_echo_server().await;
         let table = make_table_with_route(&echo_addr);
@@ -1165,22 +1135,21 @@ mod tests {
             .await
             .unwrap();
 
-        // Send WS upgrade
         let upgrade_req = ws_upgrade_request("/alice/gpu-01/llamacpp-7b/ws", proxy_host);
         stream.write_all(upgrade_req.as_bytes()).await.unwrap();
 
-        // Read 101 response
-        let mut buf = [0u8; 4096];
+        let mut buf = vec![0u8; 4096];
         let n = stream.read(&mut buf).await.unwrap();
         let resp = String::from_utf8_lossy(&buf[..n]);
         assert!(resp.contains("101"), "expected 101, got: {}", resp);
 
-        // Send a WebSocket text frame
         let payload = "hello inference-mesh";
         let frame = encode_ws_text(payload);
         stream.write_all(&frame).await.unwrap();
 
-        // Read echoed frame
+        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+
+        buf.resize(4096, 0);
         let n = stream.read(&mut buf).await.unwrap();
         let echoed = decode_ws_text(&buf[..n]);
         assert_eq!(
@@ -1192,7 +1161,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore] // Timing issue with body reading - needs follow-up
     async fn ws_upgrade_rejected_by_upstream() {
         let reject_addr = spawn_ws_reject_server().await;
         let table = make_table_with_route(&reject_addr);
@@ -1236,16 +1204,13 @@ mod tests {
             .unwrap();
         stream.write_all(upgrade_req.as_bytes()).await.unwrap();
 
-        // Read 101
         let mut buf = [0u8; 4096];
         let n = stream.read(&mut buf).await.unwrap();
         let resp = String::from_utf8_lossy(&buf[..n]);
         assert!(resp.contains("101"), "expected 101, got: {}", resp);
 
-        // Drop the client connection
         drop(stream);
 
-        // No panic or resource leak
         tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
     }
 }

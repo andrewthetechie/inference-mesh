@@ -22,7 +22,7 @@ tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 
 # HTTP server/client
-axum = { version = "0.8", features = ["http2", "macros"] }
+axum = { version = "0.8", features = ["http2", "macros", "ws"] }
 axum-extra = { version = "0.10", features = ["typed-header"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["full", "http1", "client", "server"] }
