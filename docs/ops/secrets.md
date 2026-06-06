@@ -84,9 +84,10 @@ and lifecycle.
 `POSTGRES_USER` and `POSTGRES_PASSWORD` are set in the `postgres` service `environment:`
 block. The default values (`postgres`/`postgres`) are suitable for local development only.
 
-> **WARNING:** For any non-local deployment, change both `POSTGRES_USER` and
-> `POSTGRES_PASSWORD` to strong, unique values in your `.env` file and update
-> `DATABASE_URL` in the `control-plane` service accordingly.
+> **WARNING:** For any non-local deployment, set `POSTGRES_USER`,
+> `POSTGRES_PASSWORD`, and `DATABASE_URL` to strong, unique values in your
+> `.env` file. All three variables use `${VAR:-default}` substitution in
+> `docker-compose.yml`, so `.env` values override the defaults.
 
 ### ACME account (`acme.json`)
 

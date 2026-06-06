@@ -33,3 +33,8 @@ netbird/zitadel/masterkey
 
 # NetBird management config (rendered from management.json.tmpl — contains OIDC secrets)
 netbird/management.json
+
+# Secrets — never commit these
+.env
+tokens.toml
+metering-proxy.toml
