@@ -1,0 +1,22 @@
+# Build artefacts
+target/
+
+# Version control
+.git/
+
+# Dependencies
+node_modules/
+
+# Scratch / temp
+.sandcastle/
+.scratch/
+context/
+
+# Rust backups
+**/*.rs.bk
+
+# Local secrets / config (must never enter an image)
+.env
+tokens.toml
+metering-proxy.toml
+agent.toml
