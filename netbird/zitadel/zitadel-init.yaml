@@ -6,7 +6,7 @@
 #
 # Required secrets (keep out of VCS):
 #   ZITADEL_MASTERKEY     — symmetric encryption key for Zitadel
-#                           Generate: openssl rand -base64 64
+#                           Generate: openssl rand -base64 32
 #   ZITADEL_ADMIN_PASSWORD — password for the initial admin user
 #
 # See compose.netbird.yml for the full service definition.

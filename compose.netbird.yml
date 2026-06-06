@@ -27,11 +27,12 @@ services:
   zitadel:
     image: zitadel/zitadel:v2.55.0
     command: >-
+      start-from-init
       --parentdomain ${ZITADEL_EXTERNAL_DOMAIN}
-      --firstinstance.FirstInstanceOrgName first-instance
-      --firstinstance.FirstInstanceOrgDomain ${ZITADEL_EXTERNAL_DOMAIN}
-      --firstinstance.AdminUsername admin
-      --firstinstance.AdminPassword ${ZITADEL_ADMIN_PASSWORD}
+      --firstinstance.org.name first-instance
+      --firstinstance.org.domain ${ZITADEL_EXTERNAL_DOMAIN}
+      --firstinstance.org.human.username admin
+      --firstinstance.org.human.password ${ZITADEL_ADMIN_PASSWORD}
       --postgres.host zitadel_db
       --postgres.user root
       --postgres.port 26257
