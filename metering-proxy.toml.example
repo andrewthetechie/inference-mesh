@@ -1,0 +1,16 @@
+# Metering-proxy configuration template.
+# Copy to metering-proxy.toml and fill in your values.
+#
+# All fields can also be overridden by environment variables:
+#   IM_CONTROL_PLANE_URL      -> control_plane_url
+#   IM_NETBIRD_MANAGEMENT_URL -> netbird_management_url
+#   IM_NETBIRD_SETUP_KEY      -> netbird_setup_key
+#   IM_BIND                   -> bind
+#   IM_DEVICE_NAME            -> device_name
+
+control_plane_url        = "http://control-plane:8080"
+netbird_management_url   = "https://netbird.example.com"
+netbird_setup_key        = "sk-your-setup-key-here"
+bind                     = "0.0.0.0:8081"
+device_name              = "metering-proxy"
+# route_poll_interval_secs = 3  # default

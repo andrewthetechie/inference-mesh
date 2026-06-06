@@ -46,10 +46,34 @@ pub enum ConfigError {
 
 impl Config {
     /// Load configuration from a TOML file at the given path.
+    ///
+    /// Environment variables override TOML values (set at parse time):
+    ///   IM_CONTROL_PLANE_URL      -> control_plane_url
+    ///   IM_NETBIRD_MANAGEMENT_URL -> netbird_management_url
+    ///   IM_NETBIRD_SETUP_KEY      -> netbird_setup_key
+    ///   IM_BIND                   -> bind
+    ///   IM_DEVICE_NAME            -> device_name
     pub fn load(path: &str) -> Result<Self, ConfigError> {
         let content = fs::read_to_string(path)?;
-        let config: Config =
+        let mut config: Config =
             toml::from_str(&content).map_err(|e| ConfigError::Parse(e.to_string()))?;
+
+        if let Ok(v) = std::env::var("IM_CONTROL_PLANE_URL") {
+            config.control_plane_url = v;
+        }
+        if let Ok(v) = std::env::var("IM_NETBIRD_MANAGEMENT_URL") {
+            config.netbird_management_url = v;
+        }
+        if let Ok(v) = std::env::var("IM_NETBIRD_SETUP_KEY") {
+            config.netbird_setup_key = v;
+        }
+        if let Ok(v) = std::env::var("IM_BIND") {
+            config.bind = v;
+        }
+        if let Ok(v) = std::env::var("IM_DEVICE_NAME") {
+            config.device_name = v;
+        }
+
         Ok(config)
     }
 
@@ -77,6 +101,10 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    // Serializes tests that read/write environment variables
+    static ENV_MUTEX: Mutex<()> = Mutex::new(());
 
     fn valid_toml() -> &'static str {
         r#"
@@ -192,6 +220,8 @@ device_name              = ""
 
     #[test]
     fn load_from_file() {
+        let _lock = ENV_MUTEX.lock().unwrap();
+
         let dir = tempfile::tempdir().expect("create temp dir");
         let path = dir.path().join("metering-proxy.toml");
         std::fs::write(&path, valid_toml()).expect("write config");
@@ -215,6 +245,35 @@ this is not valid toml !!!
 "#;
         let err = Config::load_from_str(toml_str).unwrap_err();
         assert!(matches!(err, ConfigError::Parse(_)));
+    }
+
+    #[test]
+    fn env_var_overrides_toml_values() {
+        let _lock = ENV_MUTEX.lock().unwrap();
+
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let path = dir.path().join("metering-proxy.toml");
+        std::fs::write(&path, valid_toml()).expect("write config");
+
+        let orig_key = std::env::var("IM_NETBIRD_SETUP_KEY").ok();
+        let orig_cp = std::env::var("IM_CONTROL_PLANE_URL").ok();
+        std::env::set_var("IM_NETBIRD_SETUP_KEY", "env-key-override");
+        std::env::set_var("IM_CONTROL_PLANE_URL", "http://env-control-plane:9090");
+
+        let config = Config::load(path.to_str().unwrap()).expect("should load");
+
+        match orig_key {
+            Some(v) => std::env::set_var("IM_NETBIRD_SETUP_KEY", v),
+            None => std::env::remove_var("IM_NETBIRD_SETUP_KEY"),
+        }
+        match orig_cp {
+            Some(v) => std::env::set_var("IM_CONTROL_PLANE_URL", v),
+            None => std::env::remove_var("IM_CONTROL_PLANE_URL"),
+        }
+
+        assert_eq!(config.netbird_setup_key, "env-key-override");
+        assert_eq!(config.control_plane_url, "http://env-control-plane:9090");
+        assert_eq!(config.bind, "0.0.0.0:8081");
     }
 }
 
