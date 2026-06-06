@@ -63,6 +63,8 @@ See [`agent.toml.example`](agent.toml.example) for the full configuration schema
 
 ## Deployment
 
+- [`docs/ops/secrets.md`](docs/ops/secrets.md) — secrets inventory, custody, and injection.
+
 ### Full stack with docker-compose
 
 ```bash

@@ -47,8 +47,8 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: inference_mesh
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d inference_mesh"]
@@ -69,7 +69,7 @@ services:
       context: .
       dockerfile: crates/control-plane/Dockerfile
     environment:
-      DATABASE_URL: postgres://postgres:postgres@postgres:5432/inference_mesh
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/inference_mesh}
       RUST_LOG: ${RUST_LOG:-info}
       IM_BIND: 0.0.0.0:8080
       IM_TOKENS_FILE: /app/tokens.toml
