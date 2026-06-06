@@ -6,9 +6,9 @@
         }
     ],
     "Relay": {
-        "Addresses": [],
+        "Addresses": ["turn:${TURN_EXTERNAL_HOST}:3478"],
         "CredentialsTTL": "24h",
-        "Secret": ""
+        "Secret": "${TURN_SHARED_SECRET}"
     },
     "Signal": {
         "Proto": "http",
