@@ -1,0 +1,51 @@
+{
+    "Stuns": [
+        {
+            "Proto": "udp",
+            "URI": "stun:${NETBIRD_DOMAIN:-netbird.example.com}:3478"
+        }
+    ],
+    "Relay": {
+        "Addresses": [],
+        "CredentialsTTL": "24h",
+        "Secret": ""
+    },
+    "Signal": {
+        "Proto": "http",
+        "URI": "signal:80"
+    },
+    "HttpConfig": {
+        "AuthIssuer": "https://${ZITADEL_EXTERNAL_DOMAIN}",
+        "AuthAudience": "${NETBIRD_AUTH_CLIENT_ID}",
+        "OIDCConfigEndpoint": "http://zitadel:8080/.well-known/openid-configuration"
+    },
+    "IdpManagerConfig": {
+        "ManagerType": "zitadel",
+        "ClientConfig": {
+            "Issuer": "https://${ZITADEL_EXTERNAL_DOMAIN}",
+            "TokenEndpoint": "http://zitadel:8080/oauth/v2/token",
+            "ClientID": "${NETBIRD_IDP_MGMT_CLIENT_ID}",
+            "ClientSecret": "${NETBIRD_IDP_MGMT_CLIENT_SECRET}",
+            "GrantType": "client_credentials"
+        },
+        "ExtraConfig": {
+            "ManagementEndpoint": "http://zitadel:8080/management/v1"
+        }
+    },
+    "DeviceAuthorizationFlow": {
+        "Provider": "hosted",
+        "ProviderConfig": {
+            "Audience": "${NETBIRD_AUTH_CLIENT_ID_CLI}",
+            "ClientID": "${NETBIRD_AUTH_CLIENT_ID_CLI}",
+            "Scope": "openid"
+        }
+    },
+    "PKCEAuthorizationFlow": {
+        "ProviderConfig": {
+            "Audience": "${NETBIRD_AUTH_CLIENT_ID_CLI}",
+            "ClientID": "${NETBIRD_AUTH_CLIENT_ID_CLI}",
+            "Scope": "openid profile email offline_access",
+            "RedirectURLs": ["http://localhost:53000/", "http://localhost:54000/"]
+        }
+    }
+}

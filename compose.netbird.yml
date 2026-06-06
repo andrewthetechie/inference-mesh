@@ -1,6 +1,7 @@
-# NetBird IdP stack — Zitadel + CockroachDB
+# NetBird stack — Zitadel IdP + management + signal + dashboard
 #
-# Isolated on netbird-internal bridge; does NOT share im_pgdata or im-internal.
+# Isolated on netbird-internal bridge; management also on im-internal
+# so the control-plane can reach the management API (ADR-0004).
 # Adapted from NetBird's "Self-hosting with Zitadel" getting-started compose.
 
 services:
@@ -54,9 +55,72 @@ services:
       - netbird-internal
     restart: unless-stopped
 
+  # ---------------------------------------------------------------------------
+  # Management — NetBird control-plane (setup keys, peer management)
+  #
+  # On both netbird-internal (for Zitadel/signal) and im-internal (so the
+  # inference-mesh control-plane can call POST /api/setup-keys).
+  # ---------------------------------------------------------------------------
+  management:
+    image: netbirdio/management:latest
+    volumes:
+      - im_netbird_mgmt_data:/var/lib/netbird
+      - ./netbird/management.json:/etc/netbird/management.json:ro
+    command: [
+      "--port", "80",
+      "--log-file", "console",
+      "--log-level", "info",
+      "--disable-anonymous-metrics",
+      "--idp-sign-key-refresh-enabled",
+    ]
+    depends_on:
+      zitadel:
+        condition: service_started
+    networks:
+      - netbird-internal
+      - im-internal
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Signal — WebSocket signaling server for peer handshake
+  # ---------------------------------------------------------------------------
+  signal:
+    image: netbirdio/signal:latest
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Dashboard — NetBird web UI (operator access)
+  # ---------------------------------------------------------------------------
+  dashboard:
+    image: netbirdio/dashboard:latest
+    environment:
+      NETBIRD_MGMT_API_ENDPOINT: http://management:80
+      NETBIRD_MGMT_GRPC_API_ENDPOINT: http://management:80
+      AUTH_AUDIENCE: ${NETBIRD_AUTH_CLIENT_ID}
+      AUTH_CLIENT_ID: ${NETBIRD_AUTH_CLIENT_ID}
+      AUTH_AUTHORITY: https://${ZITADEL_EXTERNAL_DOMAIN}
+      USE_AUTH0: "false"
+      AUTH_SUPPORTED_SCOPES: "openid profile email offline_access"
+      AUTH_REDIRECT_URI: /nb-auth
+      AUTH_SILENT_REDIRECT_URI: /nb-silent-auth
+      NGINX_SSL_PORT: "443"
+      LETSENCRYPT_DOMAIN: none
+    depends_on:
+      - management
+    ports:
+      - "${NETBIRD_DASHBOARD_PORT:-5000}:80"
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
 volumes:
   im_zitadel_data:
+  im_netbird_mgmt_data:
 
 networks:
   netbird-internal:
+    driver: bridge
+  im-internal:
     driver: bridge
