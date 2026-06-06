@@ -75,7 +75,7 @@ cp metering-proxy.toml.example metering-proxy.toml
 # Edit metering-proxy.toml (or override via IM_* env vars in .env)
 
 # 3. Create tokens.toml for control-plane (flat-file auth)
-# See crates/control-plane/docs/ for the tokens.toml format
+# See docs/ops/tokens.md for the tokens.toml format
 
 # 4. Update the Traefik hostname in docker-compose.yml
 #    Replace remoteinf.company.tld with your domain

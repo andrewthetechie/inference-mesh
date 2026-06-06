@@ -1,0 +1,7 @@
+# inference-mesh Contributor token store (flat-file)
+# Copy this file to tokens.toml and fill in your values.
+# Store with mode 0600: chmod 0600 tokens.toml
+
+[tokens]
+"ri_live_example0001" = "alice"
+"ri_live_example0002" = "bob"
