@@ -22,9 +22,10 @@ tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 
 # HTTP server/client
-axum = { version = "0.8", features = ["http2", "macros"] }
+axum = { version = "0.8", features = ["http2", "macros", "ws"] }
 axum-extra = { version = "0.10", features = ["typed-header"] }
-hyper = { version = "1", features = ["full"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["full", "http1", "client", "server"] }
 hyper-util = { version = "0.1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 tower = { version = "0.5", features = ["full"] }
@@ -64,6 +65,9 @@ config = "0.14"
 
 # Time
 chrono = { version = "0.4", features = ["serde"] }
+
+# URL
+percent-encoding = "2.3"
 
 # Testing
 tempfile = "3"
