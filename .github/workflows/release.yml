@@ -54,19 +54,24 @@ jobs:
         continue-on-error: ${{ matrix.continue-on-error || false }}
         run: cargo build --package agent --features netbird --release --target ${{ matrix.target }}
 
+      - name: Rename binary
+        continue-on-error: ${{ matrix.continue-on-error || false }}
+        run: |
+          cp target/${{ matrix.target }}/release/agent target/${{ matrix.target }}/release/agent-${{ matrix.target }}
+
       - name: Generate checksum
         continue-on-error: ${{ matrix.continue-on-error || false }}
         run: |
           cd target/${{ matrix.target }}/release
-          sha256sum agent > agent.sha256
+          sha256sum agent-${{ matrix.target }} > agent-${{ matrix.target }}.sha256
 
       - name: Upload to GitHub Release
         if: github.ref_type == 'tag' && !matrix.continue-on-error
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            target/${{ matrix.target }}/release/agent
-            target/${{ matrix.target }}/release/agent.sha256
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}.sha256
 
       - name: Upload to GitHub Release (best-effort)
         if: github.ref_type == 'tag' && matrix.continue-on-error
@@ -74,8 +79,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            target/${{ matrix.target }}/release/agent
-            target/${{ matrix.target }}/release/agent.sha256
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}.sha256
 
       - name: Upload artifacts (workflow_dispatch)
         if: github.ref_type != 'tag' && !matrix.continue-on-error
@@ -83,8 +88,8 @@ jobs:
         with:
           name: agent-${{ matrix.target }}
           path: |
-            target/${{ matrix.target }}/release/agent
-            target/${{ matrix.target }}/release/agent.sha256
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}.sha256
 
       - name: Upload artifacts (workflow_dispatch, best-effort)
         if: github.ref_type != 'tag' && matrix.continue-on-error
@@ -93,5 +98,5 @@ jobs:
         with:
           name: agent-${{ matrix.target }}
           path: |
-            target/${{ matrix.target }}/release/agent
-            target/${{ matrix.target }}/release/agent.sha256
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}.sha256
