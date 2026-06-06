@@ -1,0 +1,62 @@
+# NetBird IdP stack — Zitadel + CockroachDB
+#
+# Isolated on netbird-internal bridge; does NOT share im_pgdata or im-internal.
+# Adapted from NetBird's "Self-hosting with Zitadel" getting-started compose.
+
+services:
+  # ---------------------------------------------------------------------------
+  # CockroachDB — Zitadel datastore (internal only, port unpublished)
+  # ---------------------------------------------------------------------------
+  zitadel_db:
+    image: cockroachdb/cockroach:v23.2.5
+    command: start-single-node --insecure
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/health?ready=1"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - im_zitadel_data:/cockroach/cockroach-data
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Zitadel — Identity Provider for NetBird management API
+  # ---------------------------------------------------------------------------
+  zitadel:
+    image: zitadel/zitadel:v2.55.0
+    command: >-
+      start-from-init
+      --parentdomain ${ZITADEL_EXTERNAL_DOMAIN}
+      --firstinstance.org.name first-instance
+      --firstinstance.org.domain ${ZITADEL_EXTERNAL_DOMAIN}
+      --firstinstance.org.human.username admin
+      --firstinstance.org.human.password ${ZITADEL_ADMIN_PASSWORD}
+      --postgres.host zitadel_db
+      --postgres.user root
+      --postgres.port 26257
+      --postgres.database defaultdb
+      --postgres.ssl.mode disable
+      --postgres.maxOpenConns 20
+      --postgres.maxIdleConns 10
+      --postgres.connMaxLifetime 120
+      --firstinstance
+      --log.level 0
+    environment:
+      ZITADEL_MASTERKEY: ${ZITADEL_MASTERKEY}
+    depends_on:
+      zitadel_db:
+        condition: service_healthy
+    ports:
+      - "${ZITADEL_PORT:-9000}:8080"
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
+volumes:
+  im_zitadel_data:
+
+networks:
+  netbird-internal:
+    driver: bridge
