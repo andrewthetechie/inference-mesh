@@ -30,3 +30,6 @@ package-lock.json
 
 # Zitadel secrets
 netbird/zitadel/masterkey
+
+# NetBird management config (rendered from management.json.tmpl — contains OIDC secrets)
+netbird/management.json
