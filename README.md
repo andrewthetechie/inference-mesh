@@ -49,6 +49,7 @@ and Grafana.
 - [`docs/adr/`](docs/adr/) — architecture decision records.
 - [`docs/prd/`](docs/prd/) — MVP product requirements, one per workstream.
 - [`docs/plans/path-to-mvp.md`](docs/plans/path-to-mvp.md) — implementation order.
+- [`docs/install/agent.md`](docs/install/agent.md) — agent install instructions.
 
 ## Run the Agent
 
