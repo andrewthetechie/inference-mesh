@@ -72,6 +72,8 @@ services:
       - NETBIRD_IDP_MGMT_CLIENT_ID=${NETBIRD_IDP_MGMT_CLIENT_ID}
       - NETBIRD_IDP_MGMT_CLIENT_SECRET=${NETBIRD_IDP_MGMT_CLIENT_SECRET}
       - NETBIRD_AUTH_CLIENT_ID_CLI=${NETBIRD_AUTH_CLIENT_ID_CLI}
+      - TURN_EXTERNAL_HOST=${TURN_EXTERNAL_HOST}
+      - TURN_SHARED_SECRET=${TURN_SHARED_SECRET}
     networks:
       - netbird-internal
 
@@ -137,10 +139,54 @@ services:
       - netbird-internal
     restart: unless-stopped
 
+  # ---------------------------------------------------------------------------
+  # Turn-init — renders turnserver.conf from template via envsubst
+  # ---------------------------------------------------------------------------
+  turn_init:
+    image: alpine:latest
+    volumes:
+      - ./netbird/turnserver.conf.tmpl:/tmp/turnserver.conf.tmpl:ro
+      - im_netbird_turn_config:/config
+    command: >-
+      sh -c "apk add --no-cache gettext > /dev/null 2>&1 && envsubst < /tmp/turnserver.conf.tmpl > /config/turnserver.conf"
+    environment:
+      - TURN_EXTERNAL_HOST=${TURN_EXTERNAL_HOST}
+      - TURN_SHARED_SECRET=${TURN_SHARED_SECRET}
+    networks:
+      - netbird-internal
+
+  # ---------------------------------------------------------------------------
+  # Coturn — TURN/STUN relay for residential-NAT traversal
+  #
+  # WARNING: These ports are publicly exposed and UNAUTHENTICATED.
+  # Restrict access via firewall / cloud security groups to only the
+  # TURN shared-secret mechanism. Do not open blindly.
+  # ---------------------------------------------------------------------------
+  coturn:
+    image: coturn/coturn:latest
+    volumes:
+      - im_netbird_turn_config:/etc/coturn:ro
+    command: [
+      "-c", "/etc/coturn/turnserver.conf",
+    ]
+    depends_on:
+      turn_init:
+        condition: service_completed_successfully
+    ports:
+      # STUN/TURN control port (UDP + TCP)
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      # Relay port range — traffic relayed to NAT'd peers
+      - "49152-65535:49152-65535/udp"
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
 volumes:
   im_zitadel_data:
   im_netbird_mgmt_data:
   im_netbird_mgmt_config:
+  im_netbird_turn_config:
 
 networks:
   netbird-internal:
