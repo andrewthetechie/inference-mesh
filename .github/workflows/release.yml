@@ -1,0 +1,105 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-latest
+            continue-on-error: true
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+            continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install cross-compilation toolchain (Linux ARM64)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - name: Build agent
+        continue-on-error: ${{ matrix.continue-on-error || false }}
+        run: cargo build --package agent --features netbird --release --target ${{ matrix.target }}
+
+      - name: Rename binary
+        continue-on-error: ${{ matrix.continue-on-error || false }}
+        run: |
+          cp target/${{ matrix.target }}/release/agent target/${{ matrix.target }}/release/agent-${{ matrix.target }}
+
+      - name: Generate checksum
+        continue-on-error: ${{ matrix.continue-on-error || false }}
+        run: |
+          cd target/${{ matrix.target }}/release
+          sha256sum agent-${{ matrix.target }} > agent-${{ matrix.target }}.sha256
+
+      - name: Upload to GitHub Release
+        if: github.ref_type == 'tag' && !matrix.continue-on-error
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}.sha256
+
+      - name: Upload to GitHub Release (best-effort)
+        if: github.ref_type == 'tag' && matrix.continue-on-error
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}.sha256
+
+      - name: Upload artifacts (workflow_dispatch)
+        if: github.ref_type != 'tag' && !matrix.continue-on-error
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}.sha256
+
+      - name: Upload artifacts (workflow_dispatch, best-effort)
+        if: github.ref_type != 'tag' && matrix.continue-on-error
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}
+            target/${{ matrix.target }}/release/agent-${{ matrix.target }}.sha256
