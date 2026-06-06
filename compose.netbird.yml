@@ -56,6 +56,26 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
+  # Mgmt-init — renders management.json from template via envsubst
+  # ---------------------------------------------------------------------------
+  mgmt_init:
+    image: busybox:latest
+    volumes:
+      - ./netbird/management.json.tmpl:/tmp/management.json.tmpl:ro
+      - im_netbird_mgmt_config:/config
+    command: >-
+      sh -c "envsubst < /tmp/management.json.tmpl > /config/management.json"
+    environment:
+      - NETBIRD_DOMAIN=${NETBIRD_DOMAIN:-netbird.example.com}
+      - ZITADEL_EXTERNAL_DOMAIN=${ZITADEL_EXTERNAL_DOMAIN}
+      - NETBIRD_AUTH_CLIENT_ID=${NETBIRD_AUTH_CLIENT_ID}
+      - NETBIRD_IDP_MGMT_CLIENT_ID=${NETBIRD_IDP_MGMT_CLIENT_ID}
+      - NETBIRD_IDP_MGMT_CLIENT_SECRET=${NETBIRD_IDP_MGMT_CLIENT_SECRET}
+      - NETBIRD_AUTH_CLIENT_ID_CLI=${NETBIRD_AUTH_CLIENT_ID_CLI}
+    networks:
+      - netbird-internal
+
+  # ---------------------------------------------------------------------------
   # Management — NetBird control-plane (setup keys, peer management)
   #
   # On both netbird-internal (for Zitadel/signal) and im-internal (so the
@@ -65,7 +85,7 @@ services:
     image: netbirdio/management:latest
     volumes:
       - im_netbird_mgmt_data:/var/lib/netbird
-      - ./netbird/management.json:/etc/netbird/management.json:ro
+      - im_netbird_mgmt_config:/etc/netbird:ro
     command: [
       "--port", "80",
       "--log-file", "console",
@@ -74,6 +94,8 @@ services:
       "--idp-sign-key-refresh-enabled",
     ]
     depends_on:
+      mgmt_init:
+        condition: service_completed_successfully
       zitadel:
         condition: service_started
     networks:
@@ -118,6 +140,7 @@ services:
 volumes:
   im_zitadel_data:
   im_netbird_mgmt_data:
+  im_netbird_mgmt_config:
 
 networks:
   netbird-internal:
