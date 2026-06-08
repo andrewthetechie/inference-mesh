@@ -49,6 +49,7 @@ and Grafana.
 - [`docs/adr/`](docs/adr/) — architecture decision records.
 - [`docs/prd/`](docs/prd/) — MVP product requirements, one per workstream.
 - [`docs/plans/path-to-mvp.md`](docs/plans/path-to-mvp.md) — implementation order.
+- [`docs/install/agent.md`](docs/install/agent.md) — agent install instructions.
 
 ## Run the Agent
 
@@ -62,6 +63,8 @@ See [`agent.toml.example`](agent.toml.example) for the full configuration schema
 
 ## Deployment
 
+- [`docs/ops/secrets.md`](docs/ops/secrets.md) — secrets inventory, custody, and injection.
+
 ### Full stack with docker-compose
 
 ```bash
@@ -74,7 +77,7 @@ cp metering-proxy.toml.example metering-proxy.toml
 # Edit metering-proxy.toml (or override via IM_* env vars in .env)
 
 # 3. Create tokens.toml for control-plane (flat-file auth)
-# See crates/control-plane/docs/ for the tokens.toml format
+# See docs/ops/tokens.md for the tokens.toml format
 
 # 4. Update the Traefik hostname in docker-compose.yml
 #    Replace remoteinf.company.tld with your domain

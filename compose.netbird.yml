@@ -1,0 +1,195 @@
+# NetBird stack — Zitadel IdP + management + signal + dashboard
+#
+# Isolated on netbird-internal bridge; management also on im-internal
+# so the control-plane can reach the management API (ADR-0004).
+# Adapted from NetBird's "Self-hosting with Zitadel" getting-started compose.
+
+services:
+  # ---------------------------------------------------------------------------
+  # CockroachDB — Zitadel datastore (internal only, port unpublished)
+  # ---------------------------------------------------------------------------
+  zitadel_db:
+    image: cockroachdb/cockroach:v23.2.5
+    command: start-single-node --insecure
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/health?ready=1"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - im_zitadel_data:/cockroach/cockroach-data
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Zitadel — Identity Provider for NetBird management API
+  # ---------------------------------------------------------------------------
+  zitadel:
+    image: zitadel/zitadel:v2.55.0
+    command: >-
+      start-from-init
+      --parentdomain ${ZITADEL_EXTERNAL_DOMAIN}
+      --firstinstance.org.name first-instance
+      --firstinstance.org.domain ${ZITADEL_EXTERNAL_DOMAIN}
+      --firstinstance.org.human.username admin
+      --firstinstance.org.human.password ${ZITADEL_ADMIN_PASSWORD}
+      --postgres.host zitadel_db
+      --postgres.user root
+      --postgres.port 26257
+      --postgres.database defaultdb
+      --postgres.ssl.mode disable
+      --postgres.maxOpenConns 20
+      --postgres.maxIdleConns 10
+      --postgres.connMaxLifetime 120
+      --firstinstance
+      --log.level 0
+    environment:
+      ZITADEL_MASTERKEY: ${ZITADEL_MASTERKEY}
+    depends_on:
+      zitadel_db:
+        condition: service_healthy
+    ports:
+      - "${ZITADEL_PORT:-9000}:8080"
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Mgmt-init — renders management.json from template via envsubst
+  # ---------------------------------------------------------------------------
+  mgmt_init:
+    image: alpine:latest
+    volumes:
+      - ./netbird/management.json.tmpl:/tmp/management.json.tmpl:ro
+      - im_netbird_mgmt_config:/config
+    command: >-
+      sh -c "apk add --no-cache gettext > /dev/null 2>&1 && envsubst < /tmp/management.json.tmpl > /config/management.json"
+    environment:
+      - NETBIRD_DOMAIN=${NETBIRD_DOMAIN:-netbird.example.com}
+      - ZITADEL_EXTERNAL_DOMAIN=${ZITADEL_EXTERNAL_DOMAIN}
+      - NETBIRD_AUTH_CLIENT_ID=${NETBIRD_AUTH_CLIENT_ID}
+      - NETBIRD_IDP_MGMT_CLIENT_ID=${NETBIRD_IDP_MGMT_CLIENT_ID}
+      - NETBIRD_IDP_MGMT_CLIENT_SECRET=${NETBIRD_IDP_MGMT_CLIENT_SECRET}
+      - NETBIRD_AUTH_CLIENT_ID_CLI=${NETBIRD_AUTH_CLIENT_ID_CLI}
+      - TURN_EXTERNAL_HOST=${TURN_EXTERNAL_HOST}
+      - TURN_SHARED_SECRET=${TURN_SHARED_SECRET}
+    networks:
+      - netbird-internal
+
+  # ---------------------------------------------------------------------------
+  # Management — NetBird control-plane (setup keys, peer management)
+  #
+  # On both netbird-internal (for Zitadel/signal) and im-internal (so the
+  # inference-mesh control-plane can call POST /api/setup-keys).
+  # ---------------------------------------------------------------------------
+  management:
+    image: netbirdio/management:latest
+    volumes:
+      - im_netbird_mgmt_data:/var/lib/netbird
+      - im_netbird_mgmt_config:/etc/netbird:ro
+    command: [
+      "--port", "80",
+      "--log-file", "console",
+      "--log-level", "info",
+      "--disable-anonymous-metrics",
+      "--idp-sign-key-refresh-enabled",
+    ]
+    depends_on:
+      mgmt_init:
+        condition: service_completed_successfully
+      zitadel:
+        condition: service_started
+    networks:
+      - netbird-internal
+      - im-internal
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Signal — WebSocket signaling server for peer handshake
+  # ---------------------------------------------------------------------------
+  signal:
+    image: netbirdio/signal:latest
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Dashboard — NetBird web UI (operator access)
+  # ---------------------------------------------------------------------------
+  dashboard:
+    image: netbirdio/dashboard:latest
+    environment:
+      NETBIRD_MGMT_API_ENDPOINT: http://management:80
+      NETBIRD_MGMT_GRPC_API_ENDPOINT: http://management:80
+      AUTH_AUDIENCE: ${NETBIRD_AUTH_CLIENT_ID}
+      AUTH_CLIENT_ID: ${NETBIRD_AUTH_CLIENT_ID}
+      AUTH_AUTHORITY: https://${ZITADEL_EXTERNAL_DOMAIN}
+      USE_AUTH0: "false"
+      AUTH_SUPPORTED_SCOPES: "openid profile email offline_access"
+      AUTH_REDIRECT_URI: /nb-auth
+      AUTH_SILENT_REDIRECT_URI: /nb-silent-auth
+      NGINX_SSL_PORT: "443"
+      LETSENCRYPT_DOMAIN: none
+    depends_on:
+      - management
+    ports:
+      - "${NETBIRD_DASHBOARD_PORT:-5000}:80"
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Turn-init — renders turnserver.conf from template via envsubst
+  # ---------------------------------------------------------------------------
+  turn_init:
+    image: alpine:latest
+    volumes:
+      - ./netbird/turnserver.conf.tmpl:/tmp/turnserver.conf.tmpl:ro
+      - im_netbird_turn_config:/config
+    command: >-
+      sh -c "apk add --no-cache gettext > /dev/null 2>&1 && envsubst < /tmp/turnserver.conf.tmpl > /config/turnserver.conf"
+    environment:
+      - TURN_EXTERNAL_HOST=${TURN_EXTERNAL_HOST}
+      - TURN_SHARED_SECRET=${TURN_SHARED_SECRET}
+    networks:
+      - netbird-internal
+
+  # ---------------------------------------------------------------------------
+  # Coturn — TURN/STUN relay for residential-NAT traversal
+  #
+  # WARNING: These ports are publicly exposed and UNAUTHENTICATED.
+  # Restrict access via firewall / cloud security groups to only the
+  # TURN shared-secret mechanism. Do not open blindly.
+  # ---------------------------------------------------------------------------
+  coturn:
+    image: coturn/coturn:latest
+    volumes:
+      - im_netbird_turn_config:/etc/coturn:ro
+    command: [
+      "-c", "/etc/coturn/turnserver.conf",
+    ]
+    depends_on:
+      turn_init:
+        condition: service_completed_successfully
+    ports:
+      # STUN/TURN control port (UDP + TCP)
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      # Relay port range — traffic relayed to NAT'd peers
+      - "49152-65535:49152-65535/udp"
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
+volumes:
+  im_zitadel_data:
+  im_netbird_mgmt_data:
+  im_netbird_mgmt_config:
+  im_netbird_turn_config:
+
+networks:
+  netbird-internal:
+    driver: bridge
+  im-internal:
+    driver: bridge
