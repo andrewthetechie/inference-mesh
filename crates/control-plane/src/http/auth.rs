@@ -10,7 +10,6 @@ use axum_extra::TypedHeader;
 use crate::auth::Contributor;
 use crate::state::AppState;
 
-#[allow(dead_code)] // consumed by handlers in IM-14, IM-15, IM-19
 pub struct AuthedContributor(pub Contributor);
 
 #[allow(dead_code)] // consumed by handlers in IM-14, IM-15, IM-19

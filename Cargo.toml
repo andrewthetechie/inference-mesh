@@ -18,6 +18,8 @@ rust-version = "1.82"
 [workspace.dependencies]
 # Async runtime
 async-trait = "0.1"
+bytes = "1"
+futures-util = "0.3"
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 

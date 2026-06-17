@@ -1,16 +1,23 @@
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderName, HeaderValue, Request, StatusCode, Uri};
 use axum::Json;
 use axum::response::IntoResponse;
+use bytes::BytesMut;
 use common::route::RouteKey;
+use futures_util::stream::Stream;
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
 use http_body_util::BodyExt;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
+use std::io::Cursor;
+use std::pin::Pin;
 use std::str::FromStr;
+use std::task::{Context, Poll};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio_util::io::ReaderStream;
 
 use crate::routetable::RouteTable;
 
@@ -365,7 +372,40 @@ async fn proxy_websocket(
     }
 }
 
-/// Proxy an HTTP request to the upstream backend.
+/// Stream that first yields buffered data, then reads from a TCP ReadHalf.
+/// This handles the case where header reading pre-fetched body data into a buffer.
+struct PrefixedReadStream {
+    prefix: Cursor<BytesMut>,
+    stream: Option<ReaderStream<OwnedReadHalf>>,
+}
+
+impl Stream for PrefixedReadStream {
+    type Item = Result<Bytes, std::io::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let pos = self.prefix.position();
+        let buf_len = self.prefix.get_ref().len() as u64;
+        if pos < buf_len {
+            let remaining = buf_len - pos;
+            let chunk_size = remaining.min(8192) as usize;
+            let data = self.prefix.get_ref()
+                [(pos as usize)..(pos as usize + chunk_size)]
+                .to_vec();
+            self.prefix.set_position(pos + chunk_size as u64);
+            return Poll::Ready(Some(Ok(Bytes::from(data))));
+        }
+
+        match self.stream.as_mut() {
+            Some(s) => Pin::new(s).poll_next(cx).map_ok(|b| b),
+            None => Poll::Ready(None),
+        }
+    }
+}
+
+/// Proxy an HTTP request to the upstream backend with streaming response body.
+///
+/// Reads headers from upstream, then streams the body directly to the client
+/// without buffering. This preserves SSE and other streaming response formats.
 async fn proxy_http(
     req: Request<axum::body::Body>,
     route: &crate::types::ServableRoute,
@@ -380,7 +420,7 @@ async fn proxy_http(
 
     let body_bytes = body.collect().await.unwrap().to_bytes();
 
-    let mut backend_stream = match tokio::net::TcpStream::connect(&upstream_addr).await {
+    let backend_stream = match tokio::net::TcpStream::connect(&upstream_addr).await {
         Ok(stream) => stream,
         Err(e) => {
             tracing::error!(error = %e, addr = %upstream_addr, "failed to connect to upstream");
@@ -424,6 +464,7 @@ async fn proxy_http(
 
     request_lines.push_str("\r\n");
 
+    let mut backend_stream = backend_stream;
     if let Err(e) = backend_stream.write_all(request_lines.as_bytes()).await {
         tracing::error!(error = %e, "failed to write request to upstream");
         return (
@@ -448,33 +489,84 @@ async fn proxy_http(
         }
     }
 
-    let resp_bytes = match read_http_response(&mut backend_stream).await {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::error!(error = %e, "failed to read upstream response");
+    // Read headers into a buffer. The read may pull body data into the buffer
+    // if headers and body arrive in the same TCP packet. We need to preserve
+    // that body data for streaming.
+    let mut buf = BytesMut::with_capacity(8192);
+    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(5);
+
+    loop {
+        if tokio::time::Instant::now() > deadline {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(ErrorResponse {
-                    error: format!("upstream read failed: {}", e),
+                    error: "timeout reading upstream headers".to_string(),
                 }),
             )
                 .into_response();
         }
-    };
 
-    let resp_str = std::str::from_utf8(&resp_bytes).unwrap_or("");
-    let first_line = resp_str.lines().next().unwrap_or("");
+        // Ensure buffer has space for another read
+        let current_len = buf.len();
+        buf.resize(current_len + 4096, 0);
+        let read_start = current_len;
+
+        match tokio::time::timeout(
+            deadline.saturating_duration_since(tokio::time::Instant::now()),
+            backend_stream.read(&mut buf[current_len..]),
+        )
+        .await
+        {
+            Ok(Ok(0)) => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(ErrorResponse {
+                        error: "upstream closed connection before headers".to_string(),
+                    }),
+                )
+                    .into_response();
+            }
+            Ok(Ok(n)) => {
+                buf.truncate(read_start + n);
+                // Check if we have the full header section
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            Ok(Err(e)) => {
+                tracing::error!(error = %e, "failed to read upstream headers");
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(ErrorResponse {
+                        error: format!("upstream read failed: {}", e),
+                    }),
+                )
+                    .into_response();
+            }
+            Err(_) => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(ErrorResponse {
+                        error: "timeout reading upstream headers".to_string(),
+                    }),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    // Find the header/body boundary
+    let header_end = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+
+    // Parse headers
+    let header_str = std::str::from_utf8(&buf[..header_end]).unwrap_or("");
+    let first_line = header_str.lines().next().unwrap_or("");
     let status = parse_status(first_line);
-
-    let (headers_str, body_data) = match resp_str.find("\r\n\r\n") {
-        Some(idx) => (&resp_str[..idx], &resp_bytes[idx + 4..]),
-        None => (resp_str, &[] as &[u8]),
-    };
 
     let mut resp = axum::response::Response::builder().status(status);
 
     if let Some(headers) = resp.headers_mut() {
-        for line in headers_str.lines().skip(1) {
+        for line in header_str.lines().skip(1) {
             if let Some((name, value)) = line.split_once(':') {
                 let name = name.trim();
                 let value = value.trim();
@@ -487,7 +579,22 @@ async fn proxy_http(
         }
     }
 
-    resp.body(Body::from(body_data.to_vec()))
+    // Split the TCP stream for read/write halves
+    let (read_half, write_half) = backend_stream.into_split();
+
+    // Extract body prefix (data after headers that was pre-read into buffer)
+    let body_prefix: BytesMut = buf.split_off(header_end);
+
+    let _write_guard = StreamingWriteGuard(write_half);
+
+    let stream = ReaderStream::new(read_half);
+    let prefixed = PrefixedReadStream {
+        prefix: Cursor::new(body_prefix),
+        stream: Some(stream),
+    };
+    let body = Body::from_stream(prefixed);
+
+    resp.body(body)
         .unwrap_or_else(|_| {
             (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -499,7 +606,11 @@ async fn proxy_http(
         })
 }
 
+#[allow(dead_code)]
+struct StreamingWriteGuard(OwnedWriteHalf);
+
 /// Read a complete HTTP/1.1 response from a TCP stream.
+/// Used by the WebSocket proxy which needs the full upgrade response buffered.
 async fn read_http_response(
     stream: &mut tokio::net::TcpStream,
 ) -> Result<Vec<u8>, std::io::Error> {
