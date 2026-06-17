@@ -16,6 +16,25 @@ Download the asset matching your platform:
 platforms. `arm64-linux` and `x86_64-macos` are best-effort per [ADR-0002](../adr/0002-single-binary-agent-owns-netbird.md) — a binary
 may not be published for these targets if their cross-compilation build fails.
 
+## Building from Source
+
+If a pre-built binary is not available for your platform (best-effort targets may not
+have a published binary for a given release), you can build the agent natively:
+
+### Prerequisites
+
+- Rust 1.82+ (`rustup install stable`)
+- Go 1.21+ (required for `netbird-embed`)
+- GCC / build-essential (for `openssl-sys`)
+
+### Build
+
+```bash
+cargo build --release --package agent --features netbird
+```
+
+The binary will be at `target/release/agent`.
+
 ## 2. Verify the Checksum
 
 Each release includes a `.sha256` file alongside the binary. Verify integrity with:
