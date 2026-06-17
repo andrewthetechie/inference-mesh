@@ -51,10 +51,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 clap = { version = "4", features = ["derive", "env"] }
 
 # Crypto / auth
-argon2 = "0.5"
 rand = "0.8"
 uuid = { version = "1", features = ["v4", "serde"] }
-jsonwebtoken = "10"
 subtle = "2"
 
 # Metrics
