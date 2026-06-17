@@ -14,7 +14,9 @@ path = "src/main.rs"
 
 [dependencies]
 async-trait = { workspace = true }
+bytes = { workspace = true }
 common = { workspace = true }
+futures-util = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 axum = { workspace = true }
@@ -47,4 +49,3 @@ netbird = ["dep:netbird-embed"]
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = "0.26"
-futures-util = "0.3"
