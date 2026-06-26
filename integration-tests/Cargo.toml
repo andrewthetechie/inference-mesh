@@ -1,0 +1,12 @@
+[package]
+name = "llm-router-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dev-dependencies]
+agent = { path = "../crates/agent" }
+common = { path = "../crates/common" }
+controller = { path = "../crates/controller", features = ["test-support"] }
+test-support = { path = "../test-support" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

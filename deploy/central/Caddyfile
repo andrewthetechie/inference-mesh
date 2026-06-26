@@ -1,0 +1,22 @@
+{$CADDY_CONTROLLER_DOMAIN:cntrl.herrington.network} {
+	reverse_proxy controller:8443
+}
+
+{$CADDY_LITELLM_DOMAIN:inference.herrington.network} {
+	reverse_proxy litellm:4000
+}
+
+{$NETBIRD_DOMAIN:nb.herrington.network} {
+	route {
+		@netbird_signal path /signalexchange.SignalExchange/*
+		reverse_proxy @netbird_signal h2c://netbird-signal:80
+
+		@netbird_api path /api/*
+		reverse_proxy @netbird_api netbird-management:80
+
+		@netbird_grpc header Content-Type application/grpc*
+		reverse_proxy @netbird_grpc h2c://netbird-management:80
+
+		reverse_proxy netbird-dashboard:80
+	}
+}

@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-router-agent
+  labels:
+    app.kubernetes.io/name: llm-router-agent
+    app.kubernetes.io/component: agent
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: llm-router-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: llm-router-agent
+        app.kubernetes.io/component: agent
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: agent
+          image: ghcr.io/example/llm-router-agent:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - agent
+          args:
+            - start
+            - --config
+            - /etc/llm-router/agent.toml
+          volumeMounts:
+            - name: agent-config
+              mountPath: /etc/llm-router/agent.toml
+              subPath: agent.toml
+              readOnly: true
+            - name: agent-token
+              mountPath: /etc/llm-router/agent-token
+              subPath: agent-token
+              readOnly: true
+            - name: agent-state
+              mountPath: /var/lib/llm-router-agent
+      volumes:
+        - name: agent-config
+          configMap:
+            name: llm-router-agent
+        - name: agent-token
+          secret:
+            secretName: llm-router-agent-token
+        - name: agent-state
+          persistentVolumeClaim:
+            claimName: llm-router-agent-state

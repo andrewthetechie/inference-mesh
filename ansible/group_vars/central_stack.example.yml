@@ -1,0 +1,63 @@
+llm_router_deploy_dir: /opt/llm-router
+llm_router_repo_url: https://github.com/OWNER/llm-router.git
+llm_router_git_version: main
+llm_router_manage_firewall: true
+llm_router_ssh_port: 22
+
+caddy_controller_domain: cntrl.herrington.network
+caddy_litellm_domain: inference.herrington.network
+caddy_http_port: 80
+caddy_https_port: 443
+
+controller_public_host_port: 8443
+controller_public_host_bind_address: 127.0.0.1
+controller_public_bind_addr: 0.0.0.0:8443
+controller_mesh_bind_addr: 0.0.0.0:9443
+controller_public_base_url: https://cntrl.herrington.network
+controller_oidc_callback_url: https://cntrl.herrington.network/auth/callback
+controller_oidc_issuer_url: https://authentik.example.com/application/o/llm-router/
+controller_litellm_admin_url: http://litellm:4000
+controller_netbird_management_url: http://netbird-management:80
+controller_netbird_hostname: llm-router-controller
+controller_sqlite_path: /var/lib/controller/controller.db
+controller_mesh_port_start: 20000
+controller_mesh_port_end: 29999
+controller_heartbeat_interval_secs: 60
+controller_offline_timeout_secs: 180
+controller_monitor_interval_secs: 60
+controller_graceful_deregistration_timeout_secs: 5
+
+litellm_host_bind_address: 127.0.0.1
+litellm_host_port: 4000
+litellm_postgres_db: litellm
+litellm_postgres_user: litellm
+
+netbird_domain: nb.herrington.network
+netbird_dashboard_enabled: false
+netbird_dashboard_bind_address: 127.0.0.1
+netbird_dashboard_port: 5000
+netbird_auth_authority: https://authentik.example.com/application/o/netbird/
+netbird_auth_oidc_configuration_endpoint: https://authentik.example.com/application/o/netbird/.well-known/openid-configuration
+netbird_auth_supported_scopes: openid profile email offline_access api
+netbird_auth_redirect_uri: /auth
+netbird_auth_silent_redirect_uri: /silent-auth
+netbird_auth_pkce_disable_prompt_login: true
+
+turn_external_host: turn.herrington.network
+turn_port: 3478
+turn_relay_udp_range_start: 49152
+turn_relay_udp_range_end: 65535
+
+vault_litellm_master_key: ""
+vault_litellm_postgres_password: ""
+vault_controller_oidc_client_id: ""
+vault_controller_oidc_client_secret: ""
+vault_controller_agent_token_pepper: ""
+vault_controller_netbird_management_token: ""
+vault_controller_netbird_setup_key: ""
+vault_netbird_auth_client_id: ""
+vault_netbird_device_auth_client_id: ""
+vault_netbird_idp_mgmt_client_id: ""
+vault_netbird_idp_mgmt_extra_username: ""
+vault_netbird_idp_mgmt_extra_password: ""
+vault_turn_shared_secret: ""

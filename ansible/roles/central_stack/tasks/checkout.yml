@@ -1,0 +1,15 @@
+- name: Ensure deploy directory exists
+  ansible.builtin.file:
+    path: "{{ llm_router_deploy_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Check out llm-router repository
+  ansible.builtin.git:
+    repo: "{{ llm_router_repo_url }}"
+    dest: "{{ llm_router_deploy_dir }}"
+    version: "{{ llm_router_git_version }}"
+    update: true
+    force: false

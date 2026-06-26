@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/common",
+    "crates/controller",
+    "crates/agent",
+    "test-support",
+    "integration-tests",
+]

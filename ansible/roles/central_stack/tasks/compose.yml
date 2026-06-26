@@ -1,0 +1,18 @@
+- name: Validate docker compose config before deploy
+  ansible.builtin.command:
+    cmd: docker compose --env-file ../../.env -f docker-compose.yml config
+    chdir: "{{ llm_router_deploy_dir }}/deploy/central"
+  changed_when: false
+
+- name: Deploy Central Stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ llm_router_deploy_dir }}/deploy/central"
+    files:
+      - docker-compose.yml
+    env_files:
+      - ../../.env
+    project_name: llm-router
+    state: present
+    pull: missing
+    build: always
+    remove_orphans: true

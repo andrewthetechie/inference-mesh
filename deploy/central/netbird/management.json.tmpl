@@ -1,0 +1,50 @@
+{
+    "Stuns": [
+        {
+            "Proto": "udp",
+            "URI": "stun:${TURN_EXTERNAL_HOST}:${TURN_PORT}"
+        }
+    ],
+    "Relay": {
+        "Addresses": ["turn:${TURN_EXTERNAL_HOST}:${TURN_PORT}"],
+        "CredentialsTTL": "24h",
+        "Secret": "${TURN_SHARED_SECRET}"
+    },
+    "Signal": {
+        "Proto": "https",
+        "URI": "${NETBIRD_DOMAIN}:443"
+    },
+    "HttpConfig": {
+        "AuthIssuer": "${NETBIRD_AUTH_AUTHORITY}",
+        "AuthAudience": "${NETBIRD_AUTH_CLIENT_ID}",
+        "OIDCConfigEndpoint": "${NETBIRD_AUTH_OIDC_CONFIGURATION_ENDPOINT}"
+    },
+    "IdpManagerConfig": {
+        "ManagerType": "authentik",
+        "ClientConfig": {
+            "Issuer": "${NETBIRD_AUTH_AUTHORITY}",
+            "ClientID": "${NETBIRD_IDP_MGMT_CLIENT_ID}",
+            "GrantType": "password"
+        },
+        "ExtraConfig": {
+            "Username": "${NETBIRD_IDP_MGMT_EXTRA_USERNAME}",
+            "Password": "${NETBIRD_IDP_MGMT_EXTRA_PASSWORD}"
+        }
+    },
+    "DeviceAuthorizationFlow": {
+        "Provider": "hosted",
+        "ProviderConfig": {
+            "Audience": "${NETBIRD_AUTH_DEVICE_AUTH_CLIENT_ID}",
+            "ClientID": "${NETBIRD_AUTH_DEVICE_AUTH_CLIENT_ID}",
+            "Scope": "${NETBIRD_AUTH_SUPPORTED_SCOPES}"
+        }
+    },
+    "PKCEAuthorizationFlow": {
+        "ProviderConfig": {
+            "Audience": "${NETBIRD_AUTH_CLIENT_ID}",
+            "ClientID": "${NETBIRD_AUTH_CLIENT_ID}",
+            "Scope": "${NETBIRD_AUTH_SUPPORTED_SCOPES}",
+            "RedirectURLs": ["http://localhost:53000/", "http://localhost:54000/"]
+        }
+    }
+}

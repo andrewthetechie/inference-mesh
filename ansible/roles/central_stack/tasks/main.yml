@@ -1,0 +1,21 @@
+- name: Run preflight checks
+  import_tasks: preflight.yml
+
+- name: Install Docker and prerequisites
+  import_tasks: docker.yml
+
+- name: Manage firewall
+  import_tasks: firewall.yml
+  when: llm_router_manage_firewall | bool
+
+- name: Check out repository
+  import_tasks: checkout.yml
+
+- name: Render environment file
+  import_tasks: env.yml
+
+- name: Deploy compose project
+  import_tasks: compose.yml
+
+- name: Validate deployment
+  import_tasks: validate.yml

@@ -1,0 +1,6 @@
+- name: Deploy llm-router Central Stack
+  hosts: central_stack
+  gather_facts: true
+  become: true
+  roles:
+    - central_stack

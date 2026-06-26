@@ -1,0 +1,12 @@
+- name: Recreate Central Stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ llm_router_deploy_dir }}/deploy/central"
+    files:
+      - docker-compose.yml
+    env_files:
+      - ../../.env
+    project_name: llm-router
+    state: present
+    pull: missing
+    build: always
+    remove_orphans: true

@@ -1,0 +1,82 @@
+- name: Assert Ubuntu 24.04
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == "Ubuntu"
+      - ansible_distribution_version is version('24.04', '==')
+    fail_msg: "This playbook currently supports Ubuntu 24.04 only."
+
+- name: Assert x86_64 architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_architecture in ['x86_64', 'amd64']
+    fail_msg: "This playbook currently supports x86_64 only."
+
+- name: Assert privilege escalation is enabled
+  ansible.builtin.assert:
+    that:
+      - ansible_user_id == 'root' or (ansible_become | default(false) | bool)
+    fail_msg: "Run the playbook with privilege escalation."
+
+- name: Ensure /dev/net exists
+  ansible.builtin.file:
+    path: /dev/net
+    state: directory
+    mode: "0755"
+
+- name: Check for /dev/net/tun
+  ansible.builtin.stat:
+    path: /dev/net/tun
+  register: llm_router_tun_stat
+
+- name: Create /dev/net/tun when absent
+  ansible.builtin.command:
+    cmd: mknod /dev/net/tun c 10 200
+  when: not llm_router_tun_stat.stat.exists
+  changed_when: true
+
+- name: Set /dev/net/tun permissions
+  ansible.builtin.file:
+    path: /dev/net/tun
+    mode: "0666"
+  when: not llm_router_tun_stat.stat.exists
+
+- name: Re-check /dev/net/tun
+  ansible.builtin.stat:
+    path: /dev/net/tun
+  register: llm_router_tun_stat_after
+
+- name: Assert /dev/net/tun exists
+  ansible.builtin.assert:
+    that:
+      - llm_router_tun_stat_after.stat.exists
+      - llm_router_tun_stat_after.stat.ischr | default(false)
+    fail_msg: "/dev/net/tun must exist before NetBird can start."
+
+- name: Assert required non-secret variables
+  ansible.builtin.assert:
+    that:
+      - (lookup('vars', item) | string | trim) | length > 0
+    fail_msg: "Required variable '{{ item }}' is missing or empty."
+  loop: "{{ llm_router_required_string_vars }}"
+
+- name: Assert required secret variables
+  ansible.builtin.assert:
+    that:
+      - (lookup('vars', item) | string | trim) | length > 0
+    fail_msg: "Required secret variable '{{ item }}' is missing or empty."
+  loop: "{{ llm_router_required_secret_vars }}"
+  no_log: true
+
+- name: Assert MVP deploys main
+  ansible.builtin.assert:
+    that:
+      - llm_router_git_version == 'main'
+    fail_msg: "MVP playbook expects llm_router_git_version=main."
+
+- name: Assert public URLs match Caddy domains
+  ansible.builtin.assert:
+    that:
+      - controller_public_base_url == 'https://' ~ caddy_controller_domain
+      - controller_oidc_callback_url == 'https://' ~ caddy_controller_domain ~ '/auth/callback'
+      - netbird_domain | length > 0
+    fail_msg: "Public Controller URLs must match the Caddy controller domain."

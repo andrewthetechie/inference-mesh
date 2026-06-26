@@ -1,0 +1,195 @@
+# llm-router central stack (MVP)
+#
+# Local deployment of Caddy, Controller, LiteLLM, LiteLLM Postgres/Redis, and a
+# self-hosted NetBird management stack for MVP testing.
+#
+# Usage (from repository root):
+#   cp .env.example .env   # fill in secrets and external Authentik OIDC values
+#   docker compose --env-file .env -f deploy/central/docker-compose.yml config
+#   docker compose --env-file .env -f deploy/central/docker-compose.yml up -d
+#
+# Networks:
+#   central-internal — Caddy, Controller, LiteLLM, Postgres, Redis, netbird-management
+#   netbird-internal — NetBird helper services (see compose.netbird.yml)
+#
+# Mesh attachment:
+#   The Controller's mesh listener (CONTROLLER_MESH_BIND_ADDR) must be reachable by
+#   Agents over the NetBird overlay. The `netbird-client` sidecar joins the mesh and
+#   shares the Controller's network namespace (network_mode: service:controller), so
+#   the Controller's mesh interface lives on the overlay (wt0) while its public HTTPS
+#   listener stays internal to the compose project. Caddy terminates public TLS
+#   for operator HTTP traffic. Set CONTROLLER_NETBIRD_SETUP_KEY to a Setup Key
+#   minted in the self-hosted NetBird before `up`.
+#
+# Authentik is external infrastructure; configure OIDC via CONTROLLER_OIDC_* vars.
+
+include:
+  - compose.netbird.yml
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      CADDY_CONTROLLER_DOMAIN: ${CADDY_CONTROLLER_DOMAIN}
+      CADDY_LITELLM_DOMAIN: ${CADDY_LITELLM_DOMAIN}
+      NETBIRD_DOMAIN: ${NETBIRD_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+    depends_on:
+      controller:
+        condition: service_started
+      litellm:
+        condition: service_healthy
+      netbird-dashboard:
+        condition: service_started
+      netbird-management:
+        condition: service_started
+      netbird-signal:
+        condition: service_started
+    networks:
+      - central-internal
+      - netbird-internal
+    restart: unless-stopped
+
+  controller:
+    build:
+      context: ../..
+      dockerfile: deploy/controller/Dockerfile
+    environment:
+      CONTROLLER_SQLITE_PATH: ${CONTROLLER_SQLITE_PATH:-/var/lib/controller/controller.db}
+      CONTROLLER_PUBLIC_BIND_ADDR: ${CONTROLLER_PUBLIC_BIND_ADDR:-0.0.0.0:8443}
+      CONTROLLER_MESH_BIND_ADDR: ${CONTROLLER_MESH_BIND_ADDR:-0.0.0.0:9443}
+      CONTROLLER_PUBLIC_BASE_URL: ${CONTROLLER_PUBLIC_BASE_URL}
+      CONTROLLER_LITELLM_ADMIN_URL: ${CONTROLLER_LITELLM_ADMIN_URL:-http://litellm:4000}
+      CONTROLLER_LITELLM_ADMIN_KEY: ${LITELLM_MASTER_KEY}
+      CONTROLLER_NETBIRD_MANAGEMENT_URL: ${CONTROLLER_NETBIRD_MANAGEMENT_URL:-http://netbird-management:80}
+      CONTROLLER_NETBIRD_MANAGEMENT_TOKEN: ${CONTROLLER_NETBIRD_MANAGEMENT_TOKEN}
+      CONTROLLER_OIDC_ISSUER_URL: ${CONTROLLER_OIDC_ISSUER_URL}
+      CONTROLLER_OIDC_CLIENT_ID: ${CONTROLLER_OIDC_CLIENT_ID}
+      CONTROLLER_OIDC_CLIENT_SECRET: ${CONTROLLER_OIDC_CLIENT_SECRET}
+      CONTROLLER_OIDC_CALLBACK_URL: ${CONTROLLER_OIDC_CALLBACK_URL}
+      CONTROLLER_AGENT_TOKEN_PEPPER: ${CONTROLLER_AGENT_TOKEN_PEPPER}
+      CONTROLLER_MESH_PORT_START: ${CONTROLLER_MESH_PORT_START:-20000}
+      CONTROLLER_MESH_PORT_END: ${CONTROLLER_MESH_PORT_END:-29999}
+      CONTROLLER_HEARTBEAT_INTERVAL_SECS: ${CONTROLLER_HEARTBEAT_INTERVAL_SECS:-60}
+      CONTROLLER_OFFLINE_TIMEOUT_SECS: ${CONTROLLER_OFFLINE_TIMEOUT_SECS:-180}
+      CONTROLLER_MONITOR_INTERVAL_SECS: ${CONTROLLER_MONITOR_INTERVAL_SECS:-60}
+      CONTROLLER_GRACEFUL_DEREGISTRATION_TIMEOUT_SECS: ${CONTROLLER_GRACEFUL_DEREGISTRATION_TIMEOUT_SECS:-5}
+    volumes:
+      - controller_sqlite:/var/lib/controller
+    ports:
+      # Local health/debug binding only. Public HTTP/S traffic enters through Caddy.
+      # The mesh listener (9443) is intentionally NOT published; it is reached by
+      # Agents over the NetBird overlay via the netbird-client sidecar below.
+      - "${CONTROLLER_PUBLIC_HOST_BIND_ADDRESS:-127.0.0.1}:${CONTROLLER_PUBLIC_HOST_PORT:-8443}:8443"
+    depends_on:
+      litellm:
+        condition: service_healthy
+      netbird-management:
+        condition: service_started
+    networks:
+      # netbird-internal lets the shared-namespace netbird-client reach netbird-signal.
+      - central-internal
+      - netbird-internal
+    restart: unless-stopped
+
+  # NetBird client sidecar. Shares the controller's network namespace so the
+  # controller's mesh listener (CONTROLLER_MESH_BIND_ADDR, default 0.0.0.0:9443)
+  # is reachable by Agents on the NetBird overlay (wt0). Provider Plan,
+  # Registration, Heartbeat, and deregistration traffic stay on this mesh
+  # interface after an Agent joins (PRD-001 admin story 16).
+  netbird-client:
+    image: netbirdio/netbird:latest
+    network_mode: "service:controller"
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      NB_SETUP_KEY: ${CONTROLLER_NETBIRD_SETUP_KEY}
+      NB_MANAGEMENT_URL: ${CONTROLLER_NETBIRD_MANAGEMENT_URL:-http://netbird-management:80}
+      NB_HOSTNAME: ${CONTROLLER_NETBIRD_HOSTNAME:-llm-router-controller}
+      NB_STATE_DIR: /var/lib/netbird
+    volumes:
+      - controller_netbird_state:/var/lib/netbird
+    depends_on:
+      controller:
+        condition: service_started
+      netbird-management:
+        condition: service_started
+    restart: unless-stopped
+
+  litellm:
+    image: docker.litellm.ai/berriai/litellm:main-stable
+    environment:
+      DATABASE_URL: postgresql://${LITELLM_POSTGRES_USER:-litellm}:${LITELLM_POSTGRES_PASSWORD}@litellm-postgres:5432/${LITELLM_POSTGRES_DB:-litellm}
+      REDIS_URL: redis://litellm-redis:6379/0
+      STORE_MODEL_IN_DB: "True"
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+    ports:
+      # Local health/debug binding only. Public HTTP/S traffic enters through Caddy.
+      - "${LITELLM_HOST_BIND_ADDRESS:-127.0.0.1}:${LITELLM_HOST_PORT:-4000}:4000"
+    depends_on:
+      litellm-postgres:
+        condition: service_healthy
+      litellm-redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness')"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - central-internal
+    restart: unless-stopped
+
+  litellm-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${LITELLM_POSTGRES_DB:-litellm}
+      POSTGRES_USER: ${LITELLM_POSTGRES_USER:-litellm}
+      POSTGRES_PASSWORD: ${LITELLM_POSTGRES_PASSWORD}
+    volumes:
+      - litellm_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -d ${LITELLM_POSTGRES_DB:-litellm} -U ${LITELLM_POSTGRES_USER:-litellm}
+      interval: 2s
+      timeout: 5s
+      retries: 10
+    networks:
+      - central-internal
+    restart: unless-stopped
+
+  # MVP: intentionally ephemeral (no volume). Rate-limit and cache data is lost
+  # on container restart; acceptable for local MVP testing.
+  litellm-redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+    networks:
+      - central-internal
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
+  controller_sqlite:
+  controller_netbird_state:
+  litellm_postgres_data:
+
+networks:
+  central-internal:
+    driver: bridge

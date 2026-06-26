@@ -1,0 +1,25 @@
+agent_name = "alice-workstation"
+agent_token_path = "/etc/llm-router/agent-token"
+agent_state_dir = "/var/lib/llm-router-agent"
+
+[controller]
+public_url = "https://controller.example.com"
+mesh_url = "http://100.64.0.1:7700"
+
+[netbird]
+management_url = "https://netbird.example.com"
+
+[[provider]]
+name = "ollama"
+base_url = "http://10.10.0.29:11434"
+litellm_adapter = "openai"
+models = ["llama3", "mistral"]
+health_url = "http://10.10.0.29:11434/api/tags"
+
+[[provider]]
+name = "vllm-a"
+base_url = "http://10.10.0.29:8000/v1"
+litellm_adapter = "openai"
+models = ["llama3-70b"]
+api_key = "replace-me"
+# mesh_port = 20042

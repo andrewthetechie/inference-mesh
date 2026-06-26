@@ -1,0 +1,71 @@
+- name: Render docker compose config after deploy
+  ansible.builtin.command:
+    cmd: docker compose --env-file ../../.env -f docker-compose.yml config
+    chdir: "{{ llm_router_deploy_dir }}/deploy/central"
+  changed_when: false
+
+- name: Show docker compose status
+  ansible.builtin.command:
+    cmd: docker compose --env-file ../../.env -f docker-compose.yml ps
+    chdir: "{{ llm_router_deploy_dir }}/deploy/central"
+  changed_when: false
+
+- name: Wait for LiteLLM listener
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ litellm_host_port }}"
+    timeout: 60
+
+- name: Check LiteLLM liveliness
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ litellm_host_port }}/health/liveliness"
+    method: GET
+    status_code: 200
+    return_content: true
+
+- name: Wait for Caddy HTTP listener
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ caddy_http_port }}"
+    timeout: 60
+
+- name: Wait for Caddy HTTPS listener
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ caddy_https_port }}"
+    timeout: 60
+
+- name: Check Caddy Controller HTTP route
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ caddy_http_port }}"
+    method: GET
+    headers:
+      Host: "{{ caddy_controller_domain }}"
+    status_code:
+      - 200
+      - 301
+      - 302
+      - 307
+      - 308
+    return_content: false
+
+- name: Wait for Controller public listener
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ controller_public_host_port }}"
+    timeout: 60
+
+- name: List running compose services
+  ansible.builtin.command:
+    cmd: docker compose --env-file ../../.env -f docker-compose.yml ps --services --status running
+    chdir: "{{ llm_router_deploy_dir }}/deploy/central"
+  register: llm_router_running_services
+  changed_when: false
+
+- name: Assert NetBird services are running
+  ansible.builtin.assert:
+    that:
+      - "'caddy' in llm_router_running_services.stdout_lines"
+      - "'netbird-management' in llm_router_running_services.stdout_lines"
+      - "'netbird-client' in llm_router_running_services.stdout_lines"
+    fail_msg: "Expected caddy, netbird-management, and netbird-client to be running."

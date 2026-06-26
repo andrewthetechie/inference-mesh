@@ -1,0 +1,24 @@
+[package]
+name = "agent"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+common = { path = "../common" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+tracing = "0.1"
+url = "2"
+tempfile = "3"
+ctrlc = "3"
+netbird-embed = { version = "0.3.1", optional = true }
+
+[features]
+embed-netbird = ["dep:netbird-embed"]
+
+[dev-dependencies]
+serde_yaml = "0.9"
+tempfile = "3"

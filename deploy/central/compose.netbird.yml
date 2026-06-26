@@ -1,0 +1,132 @@
+# NetBird management stack (self-hosted)
+#
+# Helper services for the stable `netbird-management` endpoint consumed by the
+# Controller via CONTROLLER_NETBIRD_MANAGEMENT_URL. Authentik remains external
+# infrastructure; this compose file only deploys the NetBird services.
+#
+# In-scope helpers:
+#   netbird-mgmt-init            — renders management.json from template
+#   netbird-signal               — WebSocket signaling for peer handshake
+#   netbird-dashboard            — operator web UI (optional host exposure)
+#   netbird-turn-init, netbird-coturn — TURN/STUN relay for NAT traversal
+
+services:
+  netbird-mgmt-init:
+    image: alpine:latest
+    volumes:
+      - ./netbird/management.json.tmpl:/tmp/management.json.tmpl:ro
+      - central_netbird_mgmt_config:/config
+    command: >-
+      sh -c "apk add --no-cache gettext > /dev/null 2>&1 && envsubst < /tmp/management.json.tmpl > /config/management.json"
+    environment:
+      NETBIRD_DOMAIN: ${NETBIRD_DOMAIN:-netbird.example.com}
+      NETBIRD_AUTH_AUTHORITY: ${NETBIRD_AUTH_AUTHORITY}
+      NETBIRD_AUTH_OIDC_CONFIGURATION_ENDPOINT: ${NETBIRD_AUTH_OIDC_CONFIGURATION_ENDPOINT}
+      NETBIRD_AUTH_CLIENT_ID: ${NETBIRD_AUTH_CLIENT_ID}
+      NETBIRD_AUTH_DEVICE_AUTH_CLIENT_ID: ${NETBIRD_AUTH_DEVICE_AUTH_CLIENT_ID}
+      NETBIRD_IDP_MGMT_CLIENT_ID: ${NETBIRD_IDP_MGMT_CLIENT_ID}
+      NETBIRD_IDP_MGMT_EXTRA_USERNAME: ${NETBIRD_IDP_MGMT_EXTRA_USERNAME}
+      NETBIRD_IDP_MGMT_EXTRA_PASSWORD: ${NETBIRD_IDP_MGMT_EXTRA_PASSWORD}
+      NETBIRD_AUTH_SUPPORTED_SCOPES: ${NETBIRD_AUTH_SUPPORTED_SCOPES:-openid profile email offline_access api}
+      NETBIRD_AUTH_PKCE_DISABLE_PROMPT_LOGIN: ${NETBIRD_AUTH_PKCE_DISABLE_PROMPT_LOGIN:-true}
+      TURN_EXTERNAL_HOST: ${TURN_EXTERNAL_HOST}
+      TURN_PORT: ${TURN_PORT:-3478}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET}
+    networks:
+      - netbird-internal
+
+  netbird-management:
+    image: netbirdio/management:latest
+    volumes:
+      - central_netbird_mgmt_data:/var/lib/netbird
+      - central_netbird_mgmt_config:/etc/netbird:ro
+    command:
+      - "--port"
+      - "80"
+      - "--log-file"
+      - "console"
+      - "--log-level"
+      - "info"
+      - "--disable-anonymous-metrics"
+      - "--idp-sign-key-refresh-enabled"
+    depends_on:
+      netbird-mgmt-init:
+        condition: service_completed_successfully
+    networks:
+      - netbird-internal
+      - central-internal
+    restart: unless-stopped
+
+  netbird-signal:
+    image: netbirdio/signal:latest
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
+  netbird-dashboard:
+    image: netbirdio/dashboard:latest
+    environment:
+      NETBIRD_MGMT_API_ENDPOINT: https://${NETBIRD_DOMAIN}
+      NETBIRD_MGMT_GRPC_API_ENDPOINT: https://${NETBIRD_DOMAIN}
+      AUTH_AUDIENCE: ${NETBIRD_AUTH_CLIENT_ID}
+      AUTH_CLIENT_ID: ${NETBIRD_AUTH_CLIENT_ID}
+      AUTH_AUTHORITY: ${NETBIRD_AUTH_AUTHORITY}
+      USE_AUTH0: "false"
+      AUTH_SUPPORTED_SCOPES: ${NETBIRD_AUTH_SUPPORTED_SCOPES:-openid profile email offline_access api}
+      AUTH_REDIRECT_URI: ${NETBIRD_AUTH_REDIRECT_URI:-/auth}
+      AUTH_SILENT_REDIRECT_URI: ${NETBIRD_AUTH_SILENT_REDIRECT_URI:-/silent-auth}
+      AUTH_PKCE_DISABLE_PROMPT_LOGIN: ${NETBIRD_AUTH_PKCE_DISABLE_PROMPT_LOGIN:-true}
+      NGINX_SSL_PORT: "443"
+      LETSENCRYPT_DOMAIN: none
+    depends_on:
+      - netbird-management
+    ports:
+      - "${NETBIRD_DASHBOARD_BIND_ADDRESS:-127.0.0.1}:${NETBIRD_DASHBOARD_PORT:-5000}:80"
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
+  netbird-turn-init:
+    image: alpine:latest
+    volumes:
+      - ./netbird/turnserver.conf.tmpl:/tmp/turnserver.conf.tmpl:ro
+      - central_netbird_turn_config:/config
+    command: >-
+      sh -c "apk add --no-cache gettext > /dev/null 2>&1 && envsubst < /tmp/turnserver.conf.tmpl > /config/turnserver.conf"
+    environment:
+      TURN_EXTERNAL_HOST: ${TURN_EXTERNAL_HOST}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET}
+      TURN_PORT: ${TURN_PORT:-3478}
+      TURN_RELAY_UDP_RANGE_START: ${TURN_RELAY_UDP_RANGE_START:-49152}
+      TURN_RELAY_UDP_RANGE_END: ${TURN_RELAY_UDP_RANGE_END:-65535}
+    networks:
+      - netbird-internal
+
+  netbird-coturn:
+    image: coturn/coturn:latest
+    volumes:
+      - central_netbird_turn_config:/etc/coturn:ro
+    command:
+      - "-c"
+      - "/etc/coturn/turnserver.conf"
+    depends_on:
+      netbird-turn-init:
+        condition: service_completed_successfully
+    ports:
+      - "${TURN_PORT:-3478}:${TURN_PORT:-3478}/udp"
+      - "${TURN_PORT:-3478}:${TURN_PORT:-3478}/tcp"
+      - "${TURN_RELAY_UDP_RANGE_START:-49152}-${TURN_RELAY_UDP_RANGE_END:-65535}:${TURN_RELAY_UDP_RANGE_START:-49152}-${TURN_RELAY_UDP_RANGE_END:-65535}/udp"
+    networks:
+      - netbird-internal
+    restart: unless-stopped
+
+volumes:
+  central_netbird_mgmt_data:
+  central_netbird_mgmt_config:
+  central_netbird_turn_config:
+
+networks:
+  netbird-internal:
+    driver: bridge
+  central-internal:
+    driver: bridge
