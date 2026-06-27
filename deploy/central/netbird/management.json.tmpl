@@ -1,4 +1,5 @@
 {
+    "DataStoreEncryptionKey": "${NETBIRD_DATASTORE_ENCRYPTION_KEY}",
     "Stuns": [
         {
             "Proto": "udp",
@@ -24,6 +25,7 @@
         "ClientConfig": {
             "Issuer": "${NETBIRD_AUTH_AUTHORITY}",
             "ClientID": "${NETBIRD_IDP_MGMT_CLIENT_ID}",
+            "TokenEndpoint": "${NETBIRD_IDP_MGMT_TOKEN_ENDPOINT}",
             "GrantType": "password"
         },
         "ExtraConfig": {

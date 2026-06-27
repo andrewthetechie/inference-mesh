@@ -8,6 +8,8 @@ WORKDIR /build
 
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY test-support ./test-support
+COPY integration-tests ./integration-tests
 
 RUN cargo build --release -p controller
 
@@ -27,6 +29,7 @@ RUN groupadd --gid 1000 controller \
     && chown controller:controller /var/lib/controller
 
 COPY --from=builder /build/target/release/controller /usr/local/bin/controller
+COPY crates/controller/migrations /build/crates/controller/migrations
 
 USER controller
 WORKDIR /var/lib/controller

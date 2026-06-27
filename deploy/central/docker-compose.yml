@@ -14,12 +14,15 @@
 #
 # Mesh attachment:
 #   The Controller's mesh listener (CONTROLLER_MESH_BIND_ADDR) must be reachable by
-#   Agents over the NetBird overlay. The `netbird-client` sidecar joins the mesh and
-#   shares the Controller's network namespace (network_mode: service:controller), so
-#   the Controller's mesh interface lives on the overlay (wt0) while its public HTTPS
-#   listener stays internal to the compose project. Caddy terminates public TLS
-#   for operator HTTP traffic. Set CONTROLLER_NETBIRD_SETUP_KEY to a Setup Key
-#   minted in the self-hosted NetBird before `up`.
+#   Agents after they join NetBird. The `netbird-client` sidecar joins the mesh and
+#   shares the Controller's network namespace (network_mode: service:controller).
+#   LiteLLM also shares this namespace so it can reach agent provider reverse
+#   proxies on NetBird mesh IPs.
+#   The mesh listener is also published on CONTROLLER_MESH_HOST_PORT so bootstrap
+#   testing has a deterministic route while the overlay path is being verified.
+#   Caddy terminates public TLS for operator HTTP traffic. Set
+#   CONTROLLER_NETBIRD_SETUP_KEY to a Setup Key minted in the self-hosted NetBird
+#   before `up`.
 #
 # Authentik is external infrastructure; configure OIDC via CONTROLLER_OIDC_* vars.
 
@@ -41,10 +44,6 @@ services:
       - "${CADDY_HTTP_PORT:-80}:80"
       - "${CADDY_HTTPS_PORT:-443}:443"
     depends_on:
-      controller:
-        condition: service_started
-      litellm:
-        condition: service_healthy
       netbird-dashboard:
         condition: service_started
       netbird-management:
@@ -65,7 +64,7 @@ services:
       CONTROLLER_PUBLIC_BIND_ADDR: ${CONTROLLER_PUBLIC_BIND_ADDR:-0.0.0.0:8443}
       CONTROLLER_MESH_BIND_ADDR: ${CONTROLLER_MESH_BIND_ADDR:-0.0.0.0:9443}
       CONTROLLER_PUBLIC_BASE_URL: ${CONTROLLER_PUBLIC_BASE_URL}
-      CONTROLLER_LITELLM_ADMIN_URL: ${CONTROLLER_LITELLM_ADMIN_URL:-http://litellm:4000}
+      CONTROLLER_LITELLM_ADMIN_URL: ${CONTROLLER_LITELLM_ADMIN_URL:-http://127.0.0.1:4000}
       CONTROLLER_LITELLM_ADMIN_KEY: ${LITELLM_MASTER_KEY}
       CONTROLLER_NETBIRD_MANAGEMENT_URL: ${CONTROLLER_NETBIRD_MANAGEMENT_URL:-http://netbird-management:80}
       CONTROLLER_NETBIRD_MANAGEMENT_TOKEN: ${CONTROLLER_NETBIRD_MANAGEMENT_TOKEN}
@@ -84,12 +83,13 @@ services:
       - controller_sqlite:/var/lib/controller
     ports:
       # Local health/debug binding only. Public HTTP/S traffic enters through Caddy.
-      # The mesh listener (9443) is intentionally NOT published; it is reached by
-      # Agents over the NetBird overlay via the netbird-client sidecar below.
       - "${CONTROLLER_PUBLIC_HOST_BIND_ADDRESS:-127.0.0.1}:${CONTROLLER_PUBLIC_HOST_PORT:-8443}:8443"
+      # Agent mesh API. Defaults to all interfaces so remote agents can be tested
+      # while NetBird overlay reachability is validated.
+      - "${CONTROLLER_MESH_HOST_BIND_ADDRESS:-0.0.0.0}:${CONTROLLER_MESH_HOST_PORT:-9443}:9443"
+      # LiteLLM shares this network namespace; publish its debug port here.
+      - "${LITELLM_HOST_BIND_ADDRESS:-127.0.0.1}:${LITELLM_HOST_PORT:-4000}:4000"
     depends_on:
-      litellm:
-        condition: service_healthy
       netbird-management:
         condition: service_started
     networks:
@@ -99,13 +99,29 @@ services:
     restart: unless-stopped
 
   # NetBird client sidecar. Shares the controller's network namespace so the
-  # controller's mesh listener (CONTROLLER_MESH_BIND_ADDR, default 0.0.0.0:9443)
-  # is reachable by Agents on the NetBird overlay (wt0). Provider Plan,
-  # Registration, Heartbeat, and deregistration traffic stay on this mesh
+  # controller can participate in the NetBird overlay. Provider Plan,
+  # Registration, Heartbeat, and deregistration traffic should use the mesh
   # interface after an Agent joins (PRD-001 admin story 16).
   netbird-client:
     image: netbirdio/netbird:latest
     network_mode: "service:controller"
+    entrypoint:
+      - /usr/bin/env
+      - bash
+      - -lc
+    command:
+      - |
+        set -eEuo pipefail
+        trap 'kill -TERM "$${NETBIRD_SERVICE_PID}" 2>/dev/null || true; wait "$${NETBIRD_SERVICE_PID}" 2>/dev/null || true' TERM INT EXIT
+        "$${NETBIRD_BIN:-netbird}" service run &
+        NETBIRD_SERVICE_PID="$$!"
+        for _ in $$(seq 1 "$${NB_ENTRYPOINT_SERVICE_TIMEOUT:-30}"); do
+          "$${NETBIRD_BIN:-netbird}" status --check live >/dev/null 2>&1 && break
+          sleep 1
+        done
+        "$${NETBIRD_BIN:-netbird}" status --check live >/dev/null 2>&1
+        "$${NETBIRD_BIN:-netbird}" up --disable-dns
+        wait "$${NETBIRD_SERVICE_PID}"
     cap_add:
       - NET_ADMIN
     devices:
@@ -126,15 +142,25 @@ services:
 
   litellm:
     image: docker.litellm.ai/berriai/litellm:main-stable
+    network_mode: "service:controller"
     environment:
       DATABASE_URL: postgresql://${LITELLM_POSTGRES_USER:-litellm}:${LITELLM_POSTGRES_PASSWORD}@litellm-postgres:5432/${LITELLM_POSTGRES_DB:-litellm}
       REDIS_URL: redis://litellm-redis:6379/0
       STORE_MODEL_IN_DB: "True"
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
-    ports:
-      # Local health/debug binding only. Public HTTP/S traffic enters through Caddy.
-      - "${LITELLM_HOST_BIND_ADDRESS:-127.0.0.1}:${LITELLM_HOST_PORT:-4000}:4000"
+      GENERIC_CLIENT_ID: ${LITELLM_SSO_CLIENT_ID}
+      GENERIC_CLIENT_SECRET: ${LITELLM_SSO_CLIENT_SECRET}
+      GENERIC_AUTHORIZATION_ENDPOINT: ${LITELLM_SSO_AUTHORIZATION_ENDPOINT}
+      GENERIC_TOKEN_ENDPOINT: ${LITELLM_SSO_TOKEN_ENDPOINT}
+      GENERIC_USERINFO_ENDPOINT: ${LITELLM_SSO_USERINFO_ENDPOINT}
+      GENERIC_SCOPE: ${LITELLM_SSO_SCOPE:-openid profile email litellm_role}
+      GENERIC_USER_ROLE_ATTRIBUTE: ${LITELLM_SSO_USER_ROLE_ATTRIBUTE:-litellm_role}
+      PROXY_BASE_URL: ${LITELLM_PUBLIC_BASE_URL}
+      PROXY_LOGOUT_URL: ${LITELLM_SSO_LOGOUT_URL}
+      AUTO_REDIRECT_UI_LOGIN_TO_SSO: ${LITELLM_AUTO_REDIRECT_UI_LOGIN_TO_SSO:-true}
     depends_on:
+      controller:
+        condition: service_started
       litellm-postgres:
         condition: service_healthy
       litellm-redis:
@@ -145,10 +171,8 @@ services:
         - python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness')"
       interval: 30s
       timeout: 10s
-      retries: 3
-      start_period: 40s
-    networks:
-      - central-internal
+      retries: 10
+      start_period: 180s
     restart: unless-stopped
 
   litellm-postgres:

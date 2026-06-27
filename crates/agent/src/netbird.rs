@@ -46,11 +46,9 @@ impl fmt::Display for NetbirdAdapterError {
                 )
             }
             Self::StateRejected => write!(f, "netbird persisted state was rejected"),
-            Self::Runtime(message) => write!(
-                f,
-                "netbird runtime error: {}",
-                redact_secrets(message)
-            ),
+            Self::Runtime(message) => {
+                write!(f, "netbird runtime error: {}", redact_secrets(message))
+            }
             Self::InvalidMeshIp => write!(f, "netbird status returned an invalid mesh IP"),
         }
     }
@@ -137,8 +135,7 @@ impl NetbirdSession {
         mesh_port: u16,
         target_addr: &str,
     ) -> Result<(), NetbirdRuntimeError> {
-        self._handle
-            .start_reverse_proxy(mesh_port, target_addr)
+        self._handle.start_reverse_proxy(mesh_port, target_addr)
     }
 }
 
@@ -275,7 +272,9 @@ fn ensure_netbird_state_dir(agent_state_dir: &Path) -> Result<PathBuf, NetbirdRu
 
 #[cfg_attr(not(test), allow(dead_code))]
 fn parse_mesh_ip(ip: &str) -> Result<IpAddr, NetbirdRuntimeError> {
-    ip.parse()
+    let address = ip.split_once('/').map_or(ip, |(address, _)| address);
+    address
+        .parse()
         .map_err(|_| NetbirdRuntimeError::InvalidMeshIp(redact_secrets(ip)))
 }
 
@@ -409,8 +408,18 @@ mod embed_impl {
             setup_key: setup_key.map(str::to_owned),
             management_url: Some(management_url.to_owned()),
             device_name: Some(device_name.to_owned()),
-            config_path: Some(netbird_dir.join("config.json").to_string_lossy().into_owned()),
-            state_path: Some(netbird_dir.join("state.json").to_string_lossy().into_owned()),
+            config_path: Some(
+                netbird_dir
+                    .join("config.json")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            state_path: Some(
+                netbird_dir
+                    .join("state.json")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
             ..Default::default()
         }
     }
@@ -428,9 +437,8 @@ mod embed_impl {
         ) -> Result<Box<dyn NetbirdSessionHandle>, NetbirdRuntimeError> {
             let netbird_dir = ensure_netbird_state_dir(state_dir)?;
             let opts = client_options(&netbird_dir, management_url, device_name, None);
-            let client = Client::new(opts).map_err(|e| {
-                NetbirdRuntimeError::Runtime(redact_secrets(&format!("{e:?}")))
-            })?;
+            let client = Client::new(opts)
+                .map_err(|e| NetbirdRuntimeError::Runtime(redact_secrets(&format!("{e:?}"))))?;
             client.start().map_err(|e| {
                 let message = format!("{e:?}");
                 classify_start_error(&message)
@@ -446,15 +454,9 @@ mod embed_impl {
             setup_key: &str,
         ) -> Result<Box<dyn NetbirdSessionHandle>, NetbirdRuntimeError> {
             let netbird_dir = ensure_netbird_state_dir(state_dir)?;
-            let opts = client_options(
-                &netbird_dir,
-                management_url,
-                device_name,
-                Some(setup_key),
-            );
-            let client = Client::new(opts).map_err(|e| {
-                NetbirdRuntimeError::Runtime(redact_secrets(&format!("{e:?}")))
-            })?;
+            let opts = client_options(&netbird_dir, management_url, device_name, Some(setup_key));
+            let client = Client::new(opts)
+                .map_err(|e| NetbirdRuntimeError::Runtime(redact_secrets(&format!("{e:?}"))))?;
             client.start().map_err(|e| {
                 let message = format!("{e:?}");
                 classify_start_error(&message)
@@ -709,8 +711,8 @@ pub mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::test_support::{FakeNetbirdRuntime, RedactedSetupKey};
+    use super::*;
     use std::sync::Mutex;
 
     use common::EnrollResponse;
@@ -908,9 +910,8 @@ mod tests {
     fn enrollment_failure_is_distinct_error() {
         let state_dir = TempDir::new().expect("temp dir");
         let config = test_config(state_dir.path());
-        let controller = RecordingController::failing(AgentControllerError::InvalidAgentToken {
-            status: 401,
-        });
+        let controller =
+            RecordingController::failing(AgentControllerError::InvalidAgentToken { status: 401 });
         let runtime = FakeNetbirdRuntime::new(MESH_IP.parse().expect("ip"));
         let token = agent_token_for_test(SECRET_TOKEN);
 
@@ -919,7 +920,9 @@ mod tests {
 
         assert!(matches!(
             err,
-            NetbirdAdapterError::Enrollment(AgentControllerError::InvalidAgentToken { status: 401 })
+            NetbirdAdapterError::Enrollment(AgentControllerError::InvalidAgentToken {
+                status: 401
+            })
         ));
         assert_eq!(runtime.start_call_count(), 0);
     }
@@ -939,6 +942,16 @@ mod tests {
             .expect_err("invalid ip");
 
         assert_eq!(err, NetbirdAdapterError::InvalidMeshIp);
+    }
+
+    #[test]
+    fn cidr_mesh_ip_status_uses_address_portion() {
+        let parsed = parse_mesh_ip("100.115.246.215/16").expect("cidr mesh ip");
+
+        assert_eq!(
+            parsed,
+            "100.115.246.215".parse::<IpAddr>().expect("plain mesh ip")
+        );
     }
 
     #[test]
@@ -970,9 +983,8 @@ mod tests {
         assert!(!err_display.contains(SECRET_TOKEN));
         assert!(!err_debug.contains(SECRET_TOKEN));
 
-        let runtime_err = NetbirdAdapterError::Runtime(format!(
-            "start failed setup_key={SECRET_SETUP_KEY}"
-        ));
+        let runtime_err =
+            NetbirdAdapterError::Runtime(format!("start failed setup_key={SECRET_SETUP_KEY}"));
         let redacted = redact_secrets(&format!("{runtime_err:?}"));
         assert!(!redacted.contains(SECRET_SETUP_KEY));
     }
@@ -1022,8 +1034,7 @@ mod tests {
 
     #[test]
     fn netbird_state_paths_under_agent_state_dir() {
-        let (config_path, state_path) =
-            netbird_state_paths(Path::new("/var/lib/llm-router-agent"));
+        let (config_path, state_path) = netbird_state_paths(Path::new("/var/lib/llm-router-agent"));
         assert_eq!(
             config_path,
             PathBuf::from("/var/lib/llm-router-agent/netbird/config.json")

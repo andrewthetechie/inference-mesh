@@ -23,7 +23,10 @@ pub enum StoredSessionStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PollStatus {
     Pending,
-    Completed { operator_id: i64 },
+    Completed {
+        operator_id: i64,
+        expires_at: String,
+    },
     Failed,
     Expired,
     NotFound,
@@ -111,11 +114,9 @@ impl<'conn> AuthStore<'conn> {
 
     /// Current UTC timestamp in the same format SQLite migrations use.
     pub fn db_now(conn: &Connection) -> Result<String, AuthStoreError> {
-        conn.query_row(
-            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
-            [],
-            |row| row.get(0),
-        )
+        conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |row| {
+            row.get(0)
+        })
         .map_err(AuthStoreError::from)
     }
 
@@ -234,7 +235,10 @@ impl<'conn> AuthStore<'conn> {
                     }
                 }
                 StoredSessionStatus::Completed => PollStatus::Completed {
-                    operator_id: session.operator_id.expect("completed session has operator_id"),
+                    operator_id: session
+                        .operator_id
+                        .expect("completed session has operator_id"),
+                    expires_at: session.expires_at,
                 },
                 StoredSessionStatus::Failed => PollStatus::Failed,
             },
@@ -301,7 +305,9 @@ impl<'conn> AuthStore<'conn> {
 
         match session.status {
             StoredSessionStatus::Completed => {
-                let operator_id = session.operator_id.ok_or(AuthStoreError::OperatorNotFound)?;
+                let operator_id = session
+                    .operator_id
+                    .ok_or(AuthStoreError::OperatorNotFound)?;
                 let operator = self.fetch_operator_by_id(operator_id)?;
                 if operator.oidc_subject == oidc_subject {
                     return Ok((session, operator));
@@ -317,8 +323,7 @@ impl<'conn> AuthStore<'conn> {
         }
 
         let tx = self.conn.unchecked_transaction()?;
-        let operator_id =
-            Self::upsert_operator(&tx, oidc_subject, display_name, now)?;
+        let operator_id = Self::upsert_operator(&tx, oidc_subject, display_name, now)?;
         let updated = tx.execute(
             "UPDATE auth_sessions
              SET status = ?1, operator_id = ?2, completed_at = ?3
@@ -337,8 +342,9 @@ impl<'conn> AuthStore<'conn> {
                 .ok_or(AuthStoreError::SessionNotFound)?;
             return match session.status {
                 StoredSessionStatus::Completed => {
-                    let operator_id =
-                        session.operator_id.ok_or(AuthStoreError::OperatorNotFound)?;
+                    let operator_id = session
+                        .operator_id
+                        .ok_or(AuthStoreError::OperatorNotFound)?;
                     let operator = self.fetch_operator_by_id(operator_id)?;
                     if operator.oidc_subject == oidc_subject {
                         Ok((session, operator))
@@ -429,13 +435,7 @@ mod tests {
         let store = store(&db);
 
         let session = store
-            .create_pending_session(
-                "alice",
-                "poll-1",
-                "state-1",
-                "nonce-1",
-                T0,
-            )
+            .create_pending_session("alice", "poll-1", "state-1", "nonce-1", T0)
             .expect("create session");
 
         assert_eq!(session.login_hint, "alice");
@@ -489,7 +489,8 @@ mod tests {
         assert_eq!(
             store.poll("poll-1", T0_PLUS_599),
             PollStatus::Completed {
-                operator_id: operator.id
+                operator_id: operator.id,
+                expires_at: "2025-06-01T12:10:00.000Z".to_owned(),
             }
         );
     }
@@ -640,7 +641,8 @@ mod tests {
         assert_eq!(
             store1.poll("poll-1", T0),
             PollStatus::Completed {
-                operator_id: operator.id
+                operator_id: operator.id,
+                expires_at: "2025-06-01T12:10:00.000Z".to_owned(),
             }
         );
     }

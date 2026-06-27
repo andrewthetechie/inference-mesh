@@ -1,3 +1,14 @@
+- name: Recreate NetBird bootstrap services
+  ansible.builtin.command:
+    cmd: >-
+      docker compose --project-name {{ llm_router_compose_project_name }}
+      --env-file ../../.env -f docker-compose.yml
+      up -d --no-build --force-recreate --remove-orphans
+      {{ llm_router_bootstrap_services | join(' ') }}
+    chdir: "{{ llm_router_deploy_dir }}/deploy/central"
+  when: llm_router_bootstrap_netbird | bool
+  listen: Recreate Central Stack
+
 - name: Recreate Central Stack
   community.docker.docker_compose_v2:
     project_src: "{{ llm_router_deploy_dir }}/deploy/central"
@@ -5,8 +16,10 @@
       - docker-compose.yml
     env_files:
       - ../../.env
-    project_name: llm-router
+    project_name: "{{ llm_router_compose_project_name }}"
     state: present
     pull: missing
     build: always
     remove_orphans: true
+  when: not (llm_router_bootstrap_netbird | bool)
+  listen: Recreate Central Stack

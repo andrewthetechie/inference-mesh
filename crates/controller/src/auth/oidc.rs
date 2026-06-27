@@ -99,14 +99,13 @@ fn build_http_client() -> Result<reqwest::blocking::Client, OidcError> {
 }
 
 fn build_runtime(config: &Config) -> Result<OidcRuntime, OidcError> {
-    let issuer = config.oidc_issuer_url.trim_end_matches('/');
-    let issuer_url =
-        IssuerUrl::new(issuer.to_string()).map_err(|_| OidcError::InvalidIssuerUrl)?;
+    let issuer = config.oidc_issuer_url.trim();
+    let issuer_url = IssuerUrl::new(issuer.to_string()).map_err(|_| OidcError::InvalidIssuerUrl)?;
 
     let http_client = build_http_client()?;
 
     let provider_metadata = CoreProviderMetadata::discover(&issuer_url, &http_client)
-        .map_err(|_| OidcError::ExchangeFailed("provider discovery failed".into()))?;
+        .map_err(|err| OidcError::ExchangeFailed(format!("provider discovery failed: {err}")))?;
 
     let redirect_uri = RedirectUrl::new(config.oidc_callback_url.clone())
         .map_err(|_| OidcError::InvalidIssuerUrl)?;
@@ -131,8 +130,10 @@ impl OidcRuntime {
     }
 }
 
-fn map_exchange_request_error() -> OidcError {
-    OidcError::ExchangeFailed("token request failed".into())
+fn redact_oidc_error(message: &str) -> String {
+    message
+        .replace("client_secret", "client_secret=<redacted>")
+        .replace("authorization_code", "authorization_code=<redacted>")
 }
 
 fn map_claims_verification_error(err: ClaimsVerificationError) -> String {
@@ -152,10 +153,7 @@ fn map_claims_verification_error(err: ClaimsVerificationError) -> String {
 }
 
 fn display_name_from_claims(claims: &openidconnect::core::CoreIdTokenClaims) -> String {
-    if let Some(name) = claims
-        .name()
-        .and_then(|localized| localized.get(None))
-    {
+    if let Some(name) = claims.name().and_then(|localized| localized.get(None)) {
         return name.as_str().to_owned();
     }
     if let Some(username) = claims.preferred_username() {
@@ -188,7 +186,10 @@ fn run_blocking<T, F: FnOnce() -> T>(operation: F) -> T {
     }
 }
 
-fn exchange_code_with_runtime(runtime: &OidcRuntime, code: &str) -> Result<TokenResponse, OidcError> {
+fn exchange_code_with_runtime(
+    runtime: &OidcRuntime,
+    code: &str,
+) -> Result<TokenResponse, OidcError> {
     let client = CoreClient::from_provider_metadata(
         runtime.provider_metadata.clone(),
         runtime.client_id.clone(),
@@ -198,9 +199,19 @@ fn exchange_code_with_runtime(runtime: &OidcRuntime, code: &str) -> Result<Token
 
     let token_response = client
         .exchange_code(AuthorizationCode::new(code.to_owned()))
-        .map_err(|_| map_exchange_request_error())?
+        .map_err(|err| {
+            OidcError::ExchangeFailed(format!(
+                "token request build failed: {}",
+                redact_oidc_error(&err.to_string())
+            ))
+        })?
         .request(&runtime.http_client)
-        .map_err(|_| map_exchange_request_error())?;
+        .map_err(|err| {
+            OidcError::ExchangeFailed(format!(
+                "token request failed: {}",
+                redact_oidc_error(&err.to_string())
+            ))
+        })?;
 
     let id_token = token_response
         .id_token()
@@ -275,10 +286,7 @@ pub fn build_authorization_url(
     nonce: &str,
     login_hint: &str,
 ) -> Result<String, OidcError> {
-    let issuer = config.oidc_issuer_url.trim_end_matches('/');
-    let authorize_endpoint = format!("{issuer}/authorize/");
-    let mut base =
-        Url::parse(&authorize_endpoint).map_err(|_| OidcError::InvalidIssuerUrl)?;
+    let mut base = authentik_authorize_endpoint(&config.oidc_issuer_url)?;
 
     base.query_pairs_mut()
         .append_pair("client_id", &config.oidc_client_id)
@@ -292,6 +300,33 @@ pub fn build_authorization_url(
     Ok(base.to_string())
 }
 
+fn authentik_authorize_endpoint(issuer: &str) -> Result<Url, OidcError> {
+    let mut url = Url::parse(issuer.trim()).map_err(|_| OidcError::InvalidIssuerUrl)?;
+    let path_segments: Vec<String> = url
+        .path_segments()
+        .map(|segments| segments.map(str::to_owned).collect())
+        .unwrap_or_default();
+
+    if path_segments.len() >= 3
+        && path_segments
+            .first()
+            .is_some_and(|segment| segment == "application")
+        && path_segments.get(1).is_some_and(|segment| segment == "o")
+    {
+        url.set_path("/application/o/authorize/");
+    } else {
+        let issuer_path = url.path().trim_end_matches('/');
+        if issuer_path.is_empty() {
+            url.set_path("/authorize/");
+        } else {
+            url.set_path(&format!("{issuer_path}/authorize/"));
+        }
+    }
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,9 +335,7 @@ mod tests {
     use openidconnect::core::{
         CoreIdTokenClaims, CoreJwsSigningAlgorithm, CoreRsaPrivateSigningKey,
     };
-    use openidconnect::{
-        Audience, EndUserName, Nonce, StandardClaims, SubjectIdentifier,
-    };
+    use openidconnect::{Audience, EndUserName, Nonce, StandardClaims, SubjectIdentifier};
     use serde_json::json;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -371,7 +404,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path(discovery_path))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "issuer": issuer_trimmed,
+                "issuer": issuer,
                 "authorization_endpoint": format!("{issuer_trimmed}/authorize/"),
                 "token_endpoint": token_endpoint,
                 "jwks_uri": jwks_uri,
@@ -408,26 +441,14 @@ mod tests {
     ) -> String {
         let signing_key =
             CoreRsaPrivateSigningKey::from_pem(TEST_RSA_PRIV_KEY, None).expect("private key");
-        let issuer_claim = IssuerUrl::new(
-            issuer_override
-                .unwrap_or(issuer)
-                .trim_end_matches('/')
-                .to_owned(),
-        )
-        .expect("issuer");
+        let issuer_claim =
+            IssuerUrl::new(issuer_override.unwrap_or(issuer).to_owned()).expect("issuer");
 
         let mut claims = CoreIdTokenClaims::new(
             issuer_claim,
-            audiences
-                .into_iter()
-                .map(Audience::new)
-                .collect(),
-            Utc.timestamp_opt(TOKEN_EXPIRY, 0)
-                .single()
-                .expect("exp"),
-            Utc.timestamp_opt(TOKEN_ISSUED, 0)
-                .single()
-                .expect("iat"),
+            audiences.into_iter().map(Audience::new).collect(),
+            Utc.timestamp_opt(TOKEN_EXPIRY, 0).single().expect("exp"),
+            Utc.timestamp_opt(TOKEN_ISSUED, 0).single().expect("iat"),
             StandardClaims::new(SubjectIdentifier::new(subject.to_owned())),
             Default::default(),
         )
@@ -451,17 +472,17 @@ mod tests {
     #[test]
     fn authorization_url_includes_required_params() {
         let config = test_config("/tmp/controller.db");
-        let url = build_authorization_url(&config, "state-abc", "nonce-xyz", "alice")
-            .expect("build url");
+        let url =
+            build_authorization_url(&config, "state-abc", "nonce-xyz", "alice").expect("build url");
 
         assert!(
-            url.starts_with("https://auth.test.example/application/o/controller/authorize"),
+            url.starts_with("https://auth.test.example/application/o/authorize"),
             "unexpected url: {url}"
         );
         assert!(url.contains("client_id=test-client-id"));
-        assert!(url.contains(
-            "redirect_uri=https%3A%2F%2Fcontroller.test.example%2Fauth%2Fcallback"
-        ));
+        assert!(
+            url.contains("redirect_uri=https%3A%2F%2Fcontroller.test.example%2Fauth%2Fcallback")
+        );
         assert!(url.contains("response_type=code"));
         assert!(url.contains("state=state-abc"));
         assert!(url.contains("nonce=nonce-xyz"));
@@ -655,9 +676,7 @@ mod tests {
         });
 
         let exchanger = AuthentikCodeExchanger::from_config(&config).expect("exchanger");
-        let response = exchanger
-            .exchange_code("auth-code-123")
-            .expect("exchange");
+        let response = exchanger.exchange_code("auth-code-123").expect("exchange");
 
         assert_eq!(response.id_token, id_token);
     }
@@ -711,9 +730,7 @@ mod tests {
 
         impl TokenGenerator for SeqTokenGenerator {
             fn generate(&self) -> String {
-                let n = self
-                    .next
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let n = self.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 format!("{}-{}", self.prefix, n)
             }
         }
@@ -746,10 +763,8 @@ mod tests {
         let mut config = oidc_config(&mock_server);
         config.sqlite_path = db.canonical_path();
 
-        let exchanger =
-            Arc::new(AuthentikCodeExchanger::from_config(&config).expect("exchanger"));
-        let verifier =
-            Arc::new(AuthentikIdTokenVerifier::from_config(&config).expect("verifier"));
+        let exchanger = Arc::new(AuthentikCodeExchanger::from_config(&config).expect("exchanger"));
+        let verifier = Arc::new(AuthentikIdTokenVerifier::from_config(&config).expect("verifier"));
 
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         rt.block_on(async {
@@ -808,9 +823,7 @@ mod tests {
             assert_eq!(poll_json["status"], "failed");
 
             let store = AuthStore::new(db.connection());
-            let session = store
-                .fetch_by_oidc_state("tok-1")
-                .expect("session row");
+            let session = store.fetch_by_oidc_state("tok-1").expect("session row");
             assert_eq!(session.status, StoredSessionStatus::Failed);
             assert_eq!(store.poll("tok-0", T0), PollStatus::Failed);
 

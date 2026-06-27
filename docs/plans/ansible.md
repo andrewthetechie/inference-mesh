@@ -139,6 +139,7 @@ Non-secret defaults:
 llm_router_deploy_dir: /opt/llm-router
 llm_router_repo_url: https://github.com/OWNER/llm-router.git
 llm_router_git_version: main
+llm_router_compose_project_name: central
 llm_router_manage_firewall: true
 llm_router_ssh_port: 22
 
@@ -150,6 +151,14 @@ controller_public_host_port: 8443
 controller_public_host_bind_address: 127.0.0.1
 litellm_host_port: 4000
 litellm_host_bind_address: 127.0.0.1
+litellm_public_base_url: https://inference.herrington.network
+litellm_sso_authorization_endpoint: https://authentik.example.com/application/o/authorize/
+litellm_sso_token_endpoint: https://authentik.example.com/application/o/token/
+litellm_sso_userinfo_endpoint: https://authentik.example.com/application/o/userinfo/
+litellm_sso_scope: openid profile email litellm_role
+litellm_sso_user_role_attribute: litellm_role
+litellm_sso_logout_url: https://authentik.example.com/application/o/litellm/end-session/
+litellm_auto_redirect_ui_login_to_sso: true
 netbird_dashboard_enabled: false
 netbird_dashboard_bind_address: 127.0.0.1
 netbird_dashboard_port: 5000
@@ -174,6 +183,8 @@ Vault-backed secrets:
 ```yaml
 vault_litellm_master_key: ""
 vault_litellm_postgres_password: ""
+vault_litellm_sso_client_id: ""
+vault_litellm_sso_client_secret: ""
 vault_controller_oidc_client_id: ""
 vault_controller_oidc_client_secret: ""
 vault_controller_agent_token_pepper: ""
@@ -265,7 +276,7 @@ Reference: https://docs.docker.com/engine/install/ubuntu/
       - docker-compose.yml
     env_files:
       - ../../.env
-    project_name: llm-router
+    project_name: "{{ llm_router_compose_project_name }}"
     state: present
     pull: missing
     build: always
@@ -349,6 +360,7 @@ Required generated secrets:
 
 - Caddy certificate issuance requires public DNS and externally reachable ports 80 and 443.
 - NetBird/Authentik standalone setup is more complex than the old Zitadel quickstart. `SETUP.md` must be explicit enough that missing Authentik device-flow/service-account configuration is caught before deployment.
+- LiteLLM native SSO is configured through Authentik generic OIDC. Verify first-login role mapping after deploying because LiteLLM persists the initial user role in its database.
 - Deploying current `main` is intentionally non-repeatable. Pinning tags or image digests should be added before production use.
 - `build: always` is simple for MVP but slower. A registry-pull release path should replace target-host builds later.
 - Redis remains ephemeral by design for MVP.

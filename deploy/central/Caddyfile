@@ -17,6 +17,12 @@
 		@netbird_grpc header Content-Type application/grpc*
 		reverse_proxy @netbird_grpc h2c://netbird-management:80
 
+		@netbird_relay path /relay
+		reverse_proxy @netbird_relay netbird-relay:33080
+
+		@netbird_oidc_callback path /auth /silent-auth
+		rewrite @netbird_oidc_callback /
+
 		reverse_proxy netbird-dashboard:80
 	}
 }

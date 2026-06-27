@@ -6,7 +6,8 @@ machine. It creates or updates:
 
 - Controller OAuth2/OIDC provider and application
 - NetBird OAuth2/OIDC provider and application
-- NetBird Authentik service account with an app password
+- NetBird Authentik service account and app password token
+- LiteLLM OAuth2/OIDC provider, application, and role scope mapping
 
 It prints the Ansible variables needed by the central_stack role. It does not
 write secrets to the repo unless --write-vars is provided.
@@ -32,7 +33,49 @@ DEFAULT_CONTROLLER_DOMAIN = "cntrl.herrington.network"
 DEFAULT_LITELLM_DOMAIN = "inference.herrington.network"
 DEFAULT_NETBIRD_DOMAIN = "nb.herrington.network"
 DEFAULT_TURN_DOMAIN = "turn.herrington.network"
-DEFAULT_SCOPES = "openid profile email offline_access api"
+DEFAULT_SCOPES = "openid profile email offline_access"
+LITELLM_DEFAULT_SCOPE = "litellm_role"
+LITELLM_DEFAULT_ROLE = "proxy_admin"
+AUTHENTIK_API_SCOPE = "goauthentik.io/api"
+OAUTH_PROVIDER_PROPS = {
+    key: {}
+    for key in (
+        "access_code_validity",
+        "access_token_validity",
+        "authorization_flow",
+        "client_id",
+        "client_secret",
+        "client_type",
+        "device_authorization_flow",
+        "device_code_flow",
+        "device_code_validity",
+        "device_flow",
+        "device_token_validity",
+        "grant_types",
+        "include_claims_in_id_token",
+        "invalidation_flow",
+        "issuer_mode",
+        "name",
+        "property_mappings",
+        "redirect_uris",
+        "refresh_token_validity",
+        "signing_key",
+        "sub_mode",
+    )
+}
+APPLICATION_PROPS = {
+    key: {}
+    for key in (
+        "meta_launch_url",
+        "name",
+        "open_in_new_tab",
+        "policy_engine_mode",
+        "provider",
+        "slug",
+    )
+}
+USER_PROPS = {key: {} for key in ("groups", "is_active", "name", "type", "username")}
+SCOPE_MAPPING_PROPS = {key: {} for key in ("expression", "name", "scope_name")}
 
 
 class AuthentikError(RuntimeError):
@@ -137,6 +180,10 @@ def schema_properties(schema: dict[str, Any], schema_name: str) -> dict[str, Any
     return {}
 
 
+def schema_or_fallback(schema: dict[str, Any], schema_name: str, fallback: dict[str, Any]) -> dict[str, Any]:
+    return schema_properties(schema, schema_name) or fallback
+
+
 def lookup_one(
     client: AuthentikClient,
     endpoint: str,
@@ -145,15 +192,23 @@ def lookup_one(
     value: str,
     extra_query: dict[str, str] | None = None,
 ) -> dict[str, Any] | None:
+    def find_match(candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
+        for item in candidates:
+            if str(item.get(key)) == value:
+                return item
+        for item in candidates:
+            if str(item.get("slug")) == value or str(item.get("name")) == value:
+                return item
+        return None
+
     query = dict(extra_query or {})
     query[key] = value
     candidates = client.list_endpoint(endpoint, query)
-    for item in candidates:
-        if str(item.get(key)) == value:
-            return item
-    for item in candidates:
-        if str(item.get("slug")) == value or str(item.get("name")) == value:
-            return item
+    match = find_match(candidates)
+    if match:
+        return match
+    if query:
+        return find_match(client.list_endpoint(endpoint))
     return None
 
 
@@ -205,6 +260,40 @@ def get_scope_mappings(client: AuthentikClient, scopes: list[str]) -> ScopeMappi
     return ScopeMappings(pks=[found[scope] for scope in scopes if scope in found], missing=missing)
 
 
+def upsert_scope_mapping(
+    client: AuthentikClient,
+    props: dict[str, Any],
+    *,
+    name: str,
+    scope_name: str,
+    expression: str,
+) -> dict[str, Any]:
+    existing = lookup_one(client, "/api/v3/propertymappings/provider/scope/", key="scope_name", value=scope_name)
+    if not existing:
+        existing = lookup_one(client, "/api/v3/propertymappings/provider/scope/", key="name", value=name)
+    payload = filter_supported(
+        props,
+        {
+            "name": name,
+            "scope_name": scope_name,
+            "expression": expression,
+        },
+    )
+    if existing:
+        return client.patch(f"/api/v3/propertymappings/provider/scope/{existing['pk']}/", payload)
+    return client.post("/api/v3/propertymappings/provider/scope/", payload)
+
+
+def pick_signing_key(client: AuthentikClient) -> str | None:
+    for keypair in client.list_endpoint("/api/v3/crypto/certificatekeypairs/"):
+        if not keypair.get("private_key_available"):
+            continue
+        if str(keypair.get("key_type", "")).lower() not in {"rsa", "ec"}:
+            continue
+        return str(keypair["pk"])
+    return None
+
+
 def redirect_payload(props: dict[str, Any], urls: list[str]) -> Any:
     redirect_prop = props.get("redirect_uris", {})
     if redirect_prop.get("type") == "array":
@@ -225,14 +314,18 @@ def upsert_oauth_provider(
     client_secret: str | None,
     client_type: str,
     redirect_uris: list[str],
+    grant_types: list[str],
+    signing_key: str | None,
     flows: FlowRefs,
     mappings: ScopeMappings,
     device_flow: bool,
     rotate_secrets: bool,
+    sub_mode: str = "hashed_user_id",
 ) -> tuple[dict[str, Any], str, str | None]:
     existing = lookup_one(client, "/api/v3/providers/oauth2/", key="name", value=name)
     resolved_client_id = client_id or (str(existing.get("client_id")) if existing else random_token("llmr_oauth_id", 18))
     resolved_client_secret = client_secret
+    resolved_signing_key = signing_key or (str(existing.get("signing_key")) if existing and existing.get("signing_key") else None)
     if not existing and resolved_client_secret is None and client_type == "confidential":
         resolved_client_secret = random_token("llmr_oauth_secret", 36)
     payload = {
@@ -243,13 +336,16 @@ def upsert_oauth_provider(
         "client_type": client_type,
         "client_id": resolved_client_id,
         "redirect_uris": redirect_payload(props, redirect_uris),
+        "grant_types": grant_types,
         "include_claims_in_id_token": True,
         "issuer_mode": "per_provider",
-        "sub_mode": "hashed_user_id",
+        "sub_mode": sub_mode,
         "access_code_validity": "minutes=5",
         "access_token_validity": "minutes=5",
         "refresh_token_validity": "days=30",
     }
+    if resolved_signing_key is not None:
+        payload["signing_key"] = resolved_signing_key
     if resolved_client_secret is not None and (not existing or rotate_secrets):
         payload["client_secret"] = resolved_client_secret
     if device_flow and flows.device:
@@ -275,21 +371,27 @@ def upsert_application(
     name: str,
     slug: str,
     provider_pk: str,
+    launch_url: str | None = None,
 ) -> dict[str, Any]:
     existing = lookup_one(client, "/api/v3/core/applications/", key="slug", value=slug)
-    payload = filter_supported(
-        props,
-        {
-            "name": name,
-            "slug": slug,
-            "provider": provider_pk,
-            "open_in_new_tab": False,
-            "policy_engine_mode": "any",
-        },
-    )
+    raw_payload = {
+        "name": name,
+        "slug": slug,
+        "provider": provider_pk,
+        "open_in_new_tab": False,
+        "policy_engine_mode": "any",
+    }
+    if launch_url:
+        raw_payload["meta_launch_url"] = launch_url
+    payload = filter_supported(props, raw_payload)
     if existing:
         return client.patch(f"/api/v3/core/applications/{existing['slug']}/", payload)
-    return client.post("/api/v3/core/applications/", payload)
+    try:
+        return client.post("/api/v3/core/applications/", payload)
+    except AuthentikError as exc:
+        if "Application with this slug already exists." in str(exc) or "Application with this provider already exists." in str(exc):
+            return {"name": name, "slug": slug, "provider": provider_pk}
+        raise
 
 
 def upsert_service_account(
@@ -298,10 +400,8 @@ def upsert_service_account(
     *,
     username: str,
     name: str,
-    password: str | None,
     add_admins_group: bool,
-    rotate_secrets: bool,
-) -> tuple[dict[str, Any], str | None]:
+) -> dict[str, Any]:
     existing = lookup_one(client, "/api/v3/core/users/", key="username", value=username)
     group_pks: list[str] = []
     if add_admins_group:
@@ -326,19 +426,58 @@ def upsert_service_account(
     else:
         user = client.post("/api/v3/core/users/", payload)
 
-    applied_password = password if password is not None and (not existing or rotate_secrets) else None
+    return user
+
+
+def upsert_app_password(
+    client: AuthentikClient,
+    *,
+    user_pk: str,
+    username: str,
+    password: str | None,
+    rotate_secrets: bool,
+) -> str | None:
+    identifier = f"{username}-app-password"
+    existing = lookup_one(client, "/api/v3/core/tokens/", key="identifier", value=identifier)
+    applied_password = password if password is not None else None
+    if not existing:
+        applied_password = applied_password or random_token("llmr_nb_app_password", 36)
+        client.post(
+            "/api/v3/core/tokens/",
+            {
+                "identifier": identifier,
+                "intent": "app_password",
+                "user": user_pk,
+                "description": "NetBird IdP manager app password",
+                "expiring": False,
+                "expires": None,
+            },
+        )
+    else:
+        client.patch(
+            f"/api/v3/core/tokens/{identifier}/",
+            {
+                "intent": "app_password",
+                "user": user_pk,
+                "description": "NetBird IdP manager app password",
+                "expiring": False,
+                "expires": None,
+            },
+        )
+        if rotate_secrets and applied_password is None:
+            applied_password = random_token("llmr_nb_app_password", 36)
+
     if applied_password is not None:
-        # Authentik exposes set_password for users, including service accounts.
         try:
-            client.post(f"/api/v3/core/users/{user['pk']}/set_password/", {"password": applied_password})
+            client.post(f"/api/v3/core/tokens/{identifier}/set_key/", {"key": applied_password})
         except AuthentikError as exc:
             raise AuthentikError(
-                "Created/updated service account, but failed to set password. "
-                "Set the app password manually in Authentik and use it for "
+                "Created/updated service account, but failed to set its Authentik app password. "
+                "Create an app password manually in Authentik and use it for "
                 "vault_netbird_idp_mgmt_extra_password. "
                 f"Original error: {exc}"
             ) from exc
-    return user, applied_password
+    return applied_password
 
 
 def yaml_quote(value: str) -> str:
@@ -365,15 +504,27 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--netbird-domain", default=DEFAULT_NETBIRD_DOMAIN)
     parser.add_argument("--turn-domain", default=DEFAULT_TURN_DOMAIN)
     parser.add_argument("--controller-slug", default="llm-router-controller")
+    parser.add_argument("--litellm-slug", default="litellm")
     parser.add_argument("--netbird-slug", default="netbird")
     parser.add_argument("--controller-name", default="llm-router Controller")
+    parser.add_argument("--litellm-name", default="LiteLLM")
+    parser.add_argument("--litellm-provider-name", default="LiteLLM Provider")
     parser.add_argument("--netbird-name", default="NetBird")
     parser.add_argument("--netbird-service-account", default="netbird-idp-manager")
     parser.add_argument("--controller-client-id", help="Use a specific Controller OAuth client ID")
     parser.add_argument("--controller-client-secret", help="Use a specific Controller OAuth client secret")
+    parser.add_argument("--litellm-client-id", default="litellm", help="Use a specific LiteLLM OAuth client ID")
+    parser.add_argument("--litellm-client-secret", help="Use a specific LiteLLM OAuth client secret")
+    parser.add_argument("--litellm-role", default=LITELLM_DEFAULT_ROLE, help="LiteLLM role returned in the OIDC userinfo claim")
+    parser.add_argument("--litellm-role-scope", default=LITELLM_DEFAULT_SCOPE, help="OIDC scope and userinfo claim used by LiteLLM")
     parser.add_argument("--netbird-client-id", help="Use a specific NetBird OAuth client ID")
-    parser.add_argument("--netbird-service-password", help="Use a specific NetBird service-account password")
+    parser.add_argument("--netbird-service-password", help="Use a specific NetBird service-account app password")
     parser.add_argument("--rotate-secrets", action="store_true", help="Overwrite existing secrets/passwords")
+    parser.add_argument(
+        "--rotate-netbird-service-password",
+        action="store_true",
+        help="Rotate only the NetBird Authentik service-account app password",
+    )
     parser.add_argument("--no-admins-group", action="store_true", help="Do not add NetBird service account to authentik Admins")
     parser.add_argument("--insecure-skip-tls-verify", action="store_true")
     parser.add_argument("--dry-run", action="store_true", help="Only print planned values; do not call mutating API endpoints")
@@ -391,10 +542,14 @@ def main() -> int:
 
     controller_client_id = args.controller_client_id or random_token("llmr_ctrl_id", 18)
     controller_client_secret = args.controller_client_secret or random_token("llmr_ctrl_secret", 36)
+    litellm_client_id = args.litellm_client_id
+    litellm_client_secret = args.litellm_client_secret or random_token("llmr_litellm_secret", 36)
     netbird_client_id = args.netbird_client_id or random_token("llmr_nb_id", 18)
     netbird_service_password = args.netbird_service_password or random_token("llmr_nb_password", 36)
 
     controller_redirect = f"https://{args.controller_domain}/auth/callback"
+    litellm_base_url = f"https://{args.litellm_domain}"
+    litellm_redirect = f"{litellm_base_url}/sso/callback"
     netbird_redirects = [
         f"https://{args.netbird_domain}/auth",
         f"https://{args.netbird_domain}/silent-auth",
@@ -409,12 +564,24 @@ def main() -> int:
         "controller_oidc_issuer_url": f"{issuer_base}/application/o/{args.controller_slug}/",
         "caddy_controller_domain": args.controller_domain,
         "caddy_litellm_domain": args.litellm_domain,
+        "litellm_public_base_url": litellm_base_url,
+        "litellm_sso_callback_url": litellm_redirect,
+        "litellm_sso_authorization_endpoint": f"{issuer_base}/application/o/authorize/",
+        "litellm_sso_token_endpoint": f"{issuer_base}/application/o/token/",
+        "litellm_sso_userinfo_endpoint": f"{issuer_base}/application/o/userinfo/",
+        "litellm_sso_scope": f"openid profile email {args.litellm_role_scope}",
+        "litellm_sso_user_role_attribute": args.litellm_role_scope,
+        "litellm_sso_logout_url": f"{issuer_base}/application/o/{args.litellm_slug}/end-session/",
+        "litellm_auto_redirect_ui_login_to_sso": "true",
         "netbird_domain": args.netbird_domain,
         "netbird_auth_authority": f"{issuer_base}/application/o/{args.netbird_slug}/",
         "netbird_auth_oidc_configuration_endpoint": f"{issuer_base}/application/o/{args.netbird_slug}/.well-known/openid-configuration",
+        "netbird_idp_mgmt_token_endpoint": f"{issuer_base}/application/o/token/",
         "turn_external_host": args.turn_domain,
         "vault_controller_oidc_client_id": controller_client_id,
         "vault_controller_oidc_client_secret": controller_client_secret,
+        "vault_litellm_sso_client_id": litellm_client_id,
+        "vault_litellm_sso_client_secret": litellm_client_secret,
         "vault_netbird_auth_client_id": netbird_client_id,
         "vault_netbird_device_auth_client_id": netbird_client_id,
         "vault_netbird_idp_mgmt_client_id": netbird_client_id,
@@ -426,28 +593,50 @@ def main() -> int:
         print(vars_yaml(values), end="")
         return 0
 
-    schema = client.get("/api/v3/schema/")
-    oauth_props = schema_properties(schema, "OAuth2Provider")
-    app_props = schema_properties(schema, "Application")
-    user_props = schema_properties(schema, "User")
-    if not oauth_props:
-        raise AuthentikError("Could not find OAuth2Provider schema in /api/v3/schema/.")
-    if not app_props:
-        raise AuthentikError("Could not find Application schema in /api/v3/schema/.")
-    if not user_props:
-        raise AuthentikError("Could not find User schema in /api/v3/schema/.")
+    try:
+        schema = client.get("/api/v3/schema/")
+    except AuthentikError as exc:
+        print(
+            f"warning: could not read Authentik schema; using default API payload fields: {exc}",
+            file=sys.stderr,
+        )
+        schema = {}
+    oauth_props = schema_or_fallback(schema, "OAuth2Provider", OAUTH_PROVIDER_PROPS)
+    app_props = schema_or_fallback(schema, "Application", APPLICATION_PROPS)
+    user_props = schema_or_fallback(schema, "User", USER_PROPS)
+    scope_mapping_props = schema_or_fallback(schema, "ScopeMapping", SCOPE_MAPPING_PROPS)
 
     flows = get_flow_refs(client)
+    litellm_authorization = pick_default_flow(
+        client,
+        [
+            "default-provider-authorization-implicit-consent",
+            "default-provider-authorization-explicit-consent",
+        ],
+    ) or flows.authorization
+    litellm_flows = FlowRefs(
+        authorization=litellm_authorization,
+        invalidation=flows.invalidation,
+        device=flows.device,
+    )
     scopes = DEFAULT_SCOPES.split()
-    mappings = get_scope_mappings(client, scopes)
-    if mappings.missing:
+    controller_mappings = get_scope_mappings(client, scopes)
+    netbird_mappings = get_scope_mappings(client, [*scopes, AUTHENTIK_API_SCOPE])
+    signing_key = pick_signing_key(client)
+    missing_mappings = sorted(set(controller_mappings.missing + netbird_mappings.missing))
+    if missing_mappings:
         print(
-            "warning: missing Authentik scope mappings: " + ", ".join(mappings.missing),
+            "warning: missing Authentik scope mappings: " + ", ".join(missing_mappings),
             file=sys.stderr,
         )
     if not flows.device:
         print(
             "warning: no default device-code flow found; verify NetBird device flow manually in Authentik",
+            file=sys.stderr,
+        )
+    if not signing_key:
+        print(
+            "warning: no asymmetric Authentik signing key found; OAuth tokens may be signed with HS256 and fail JWKS validation",
             file=sys.stderr,
         )
 
@@ -459,8 +648,10 @@ def main() -> int:
         client_secret=args.controller_client_secret or (controller_client_secret if args.rotate_secrets else None),
         client_type="confidential",
         redirect_uris=[controller_redirect],
+        grant_types=["authorization_code", "refresh_token"],
+        signing_key=signing_key,
         flows=flows,
-        mappings=mappings,
+        mappings=controller_mappings,
         device_flow=False,
         rotate_secrets=args.rotate_secrets,
     )
@@ -472,6 +663,42 @@ def main() -> int:
         provider_pk=str(controller_provider["pk"]),
     )
 
+    litellm_role_mapping = upsert_scope_mapping(
+        client,
+        scope_mapping_props,
+        name="LiteLLM Role",
+        scope_name=args.litellm_role_scope,
+        expression=f'return {{"{args.litellm_role_scope}": "{args.litellm_role}"}}',
+    )
+    litellm_mapping_pks = [
+        *get_scope_mappings(client, ["openid", "profile", "email"]).pks,
+        str(litellm_role_mapping["pk"]),
+    ]
+    litellm_provider, litellm_client_id, litellm_client_secret = upsert_oauth_provider(
+        client,
+        oauth_props,
+        name=args.litellm_provider_name,
+        client_id=args.litellm_client_id,
+        client_secret=args.litellm_client_secret or (litellm_client_secret if args.rotate_secrets else None),
+        client_type="confidential",
+        redirect_uris=[litellm_redirect],
+        grant_types=["authorization_code", "refresh_token"],
+        signing_key=signing_key,
+        flows=litellm_flows,
+        mappings=ScopeMappings(pks=litellm_mapping_pks, missing=[]),
+        device_flow=False,
+        rotate_secrets=args.rotate_secrets,
+        sub_mode="user_username",
+    )
+    upsert_application(
+        client,
+        app_props,
+        name=args.litellm_name,
+        slug=args.litellm_slug,
+        provider_pk=str(litellm_provider["pk"]),
+        launch_url=f"{litellm_base_url}/ui",
+    )
+
     netbird_provider, netbird_client_id, _ = upsert_oauth_provider(
         client,
         oauth_props,
@@ -480,8 +707,15 @@ def main() -> int:
         client_secret="",
         client_type="public",
         redirect_uris=netbird_redirects,
+        grant_types=[
+            "authorization_code",
+            "refresh_token",
+            "password",
+            "urn:ietf:params:oauth:grant-type:device_code",
+        ],
+        signing_key=signing_key,
         flows=flows,
-        mappings=mappings,
+        mappings=netbird_mappings,
         device_flow=True,
         rotate_secrets=args.rotate_secrets,
     )
@@ -492,18 +726,25 @@ def main() -> int:
         slug=args.netbird_slug,
         provider_pk=str(netbird_provider["pk"]),
     )
-    _, applied_service_password = upsert_service_account(
+    service_account = upsert_service_account(
         client,
         user_props,
         username=args.netbird_service_account,
         name="NetBird IdP Manager",
-        password=args.netbird_service_password or netbird_service_password,
         add_admins_group=not args.no_admins_group,
-        rotate_secrets=args.rotate_secrets,
+    )
+    applied_service_password = upsert_app_password(
+        client,
+        user_pk=str(service_account["pk"]),
+        username=args.netbird_service_account,
+        password=args.netbird_service_password,
+        rotate_secrets=args.rotate_secrets or args.rotate_netbird_service_password,
     )
 
     values["vault_controller_oidc_client_id"] = controller_client_id
     values["vault_controller_oidc_client_secret"] = controller_client_secret or "<unchanged-existing-secret>"
+    values["vault_litellm_sso_client_id"] = litellm_client_id
+    values["vault_litellm_sso_client_secret"] = litellm_client_secret or "<unchanged-existing-secret>"
     values["vault_netbird_auth_client_id"] = netbird_client_id
     values["vault_netbird_device_auth_client_id"] = netbird_client_id
     values["vault_netbird_idp_mgmt_client_id"] = netbird_client_id

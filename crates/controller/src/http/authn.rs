@@ -54,7 +54,7 @@ pub fn resolve_operator_oidc_subject(
     let store = AuthStore::new(conn);
 
     match store.poll(polling_handle, &now) {
-        PollStatus::Completed { operator_id } => {
+        PollStatus::Completed { operator_id, .. } => {
             if session_expired(conn, polling_handle, &now)? {
                 return Err(OperatorSessionError::InvalidSession);
             }
@@ -94,10 +94,7 @@ mod tests {
     #[test]
     fn extract_bearer_token_valid() {
         let headers = header_map(Some("Bearer abc123"));
-        assert_eq!(
-            extract_bearer_token(&headers),
-            Ok("abc123".to_owned())
-        );
+        assert_eq!(extract_bearer_token(&headers), Ok("abc123".to_owned()));
     }
 
     #[test]

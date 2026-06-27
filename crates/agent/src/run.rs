@@ -14,37 +14,29 @@ use crate::config::{
     ValidatedAgentConfig,
 };
 use crate::controller::{default_controller_client, AgentController, AgentControllerError};
-use crate::netbird::{
-    connect_or_enroll, connect_or_enroll_with_runtime, NetbirdAdapterError, NetbirdRuntime,
-    NetbirdSession,
-};
-use crate::health::{
-    check_provider_health, HealthCheckedStartupState, ProviderHealthError,
-};
+use crate::health::{check_provider_health, HealthCheckedStartupState, ProviderHealthError};
 use crate::heartbeat::{
     heartbeat_cadence_from_plan, run_heartbeat_loop, DefaultProviderHealthChecker,
     HeartbeatLoopError, HeartbeatLoopExit, ShutdownSignal,
 };
-use crate::proxy::{start_proxies, ProxyStartupError, ProxyStartupState};
-use crate::register::{
-    register_activated_providers, RegisteredStartupState, RegistrationError,
+#[cfg(not(feature = "embed-netbird"))]
+use crate::netbird::connect_or_enroll;
+use crate::netbird::{
+    connect_or_enroll_with_runtime, NetbirdAdapterError, NetbirdRuntime, NetbirdSession,
 };
+use crate::proxy::{start_proxies, ProxyStartupError, ProxyStartupState};
+use crate::register::{register_activated_providers, RegisteredStartupState, RegistrationError};
 use crate::shutdown::{
     graceful_shutdown, CompletedHeartbeatHandle, ShutdownError, ShutdownExit, ShutdownFlag,
     DEFAULT_DEREGISTER_TIMEOUT_SECS,
 };
-use crate::token::{
-    run_startup_token_checks, AgentControllerClient, AgentToken, AgentTokenError,
-};
+use crate::token::{load_agent_token, AgentControllerClient, AgentToken, AgentTokenError};
 
 use std::sync::Arc;
 
 /// Injectable entrypoint for `agent start` runtime handoff (production or test doubles).
 pub trait AgentStartRunner {
-    fn start(
-        &self,
-        config_path: &Path,
-    ) -> Result<ShutdownExit, StartupThroughShutdownError>;
+    fn start(&self, config_path: &Path) -> Result<ShutdownExit, StartupThroughShutdownError>;
 }
 
 /// Production `agent start` runner: cooperative shutdown via [`ShutdownFlag`] and
@@ -53,10 +45,7 @@ pub trait AgentStartRunner {
 pub struct ProductionAgentStartRunner;
 
 impl AgentStartRunner for ProductionAgentStartRunner {
-    fn start(
-        &self,
-        config_path: &Path,
-    ) -> Result<ShutdownExit, StartupThroughShutdownError> {
+    fn start(&self, config_path: &Path) -> Result<ShutdownExit, StartupThroughShutdownError> {
         let shutdown_flag = Arc::new(ShutdownFlag::default());
         install_shutdown_handler(Arc::clone(&shutdown_flag));
         startup_until_shutdown(config_path, shutdown_flag.as_ref())
@@ -106,11 +95,7 @@ impl fmt::Display for StartupError {
             Self::PlanRejected { rejections } => {
                 write!(f, "provider plan rejected all configured providers:")?;
                 for rejection in rejections {
-                    write!(
-                        f,
-                        " {}: {}",
-                        rejection.provider_name, rejection.error
-                    )?;
+                    write!(f, " {}: {}", rejection.provider_name, rejection.error)?;
                 }
                 Ok(())
             }
@@ -139,21 +124,16 @@ pub fn startup_until_provider_plan(
     let validated = validate_config(config).map_err(StartupError::ConfigValidation)?;
     let controller = default_controller_client(&validated.inner().controller);
 
-    execute_startup_from_validated(
-        validated,
-        &controller,
-        &controller,
-        |cfg, ctrl, token| {
-            #[cfg(feature = "embed-netbird")]
-            {
-                connect_or_enroll_with_runtime(cfg, ctrl, token, &EmbedNetbirdRuntime)
-            }
-            #[cfg(not(feature = "embed-netbird"))]
-            {
-                connect_or_enroll(cfg, ctrl, token)
-            }
-        },
-    )
+    execute_startup_from_validated(validated, &controller, |cfg, ctrl, token| {
+        #[cfg(feature = "embed-netbird")]
+        {
+            connect_or_enroll_with_runtime(cfg, ctrl, token, &EmbedNetbirdRuntime)
+        }
+        #[cfg(not(feature = "embed-netbird"))]
+        {
+            connect_or_enroll(cfg, ctrl, token)
+        }
+    })
 }
 
 /// Run startup through reverse proxy activation using production dependencies.
@@ -167,7 +147,8 @@ pub fn startup_until_registration(
     config_path: &Path,
 ) -> Result<RegisteredStartupState, StartupThroughRegistrationError> {
     let health_state = startup_until_health_checks(config_path)?;
-    let controller = default_controller_client(&health_state.proxy.planned.config.inner().controller);
+    let controller =
+        default_controller_client(&health_state.proxy.planned.config.inner().controller);
     let token = health_state.proxy.planned.token.clone();
     register_activated_providers(health_state, &controller, &token)
         .map_err(StartupThroughRegistrationError::Registration)
@@ -569,10 +550,10 @@ impl From<StartupThroughHeartbeatError> for StartupThroughShutdownError {
 pub fn startup_until_provider_plan_with_deps(
     config_path: &Path,
     controller: &dyn AgentController,
-    controller_verifier: &dyn AgentControllerClient,
+    _controller_verifier: &dyn AgentControllerClient,
     netbird_runtime: &dyn NetbirdRuntime,
 ) -> Result<PlannedStartupState, StartupError> {
-    execute_startup(config_path, controller, controller_verifier, |cfg, ctrl, token| {
+    execute_startup(config_path, controller, |cfg, ctrl, token| {
         connect_or_enroll_with_runtime(cfg, ctrl, token, netbird_runtime)
     })
 }
@@ -580,7 +561,6 @@ pub fn startup_until_provider_plan_with_deps(
 fn execute_startup(
     config_path: &Path,
     controller: &dyn AgentController,
-    controller_verifier: &dyn AgentControllerClient,
     connect_netbird: impl FnOnce(
         &ValidatedAgentConfig,
         &dyn AgentController,
@@ -589,13 +569,12 @@ fn execute_startup(
 ) -> Result<PlannedStartupState, StartupError> {
     let config = load_config(config_path).map_err(StartupError::ConfigLoad)?;
     let validated = validate_config(config).map_err(StartupError::ConfigValidation)?;
-    execute_startup_from_validated(validated, controller, controller_verifier, connect_netbird)
+    execute_startup_from_validated(validated, controller, connect_netbird)
 }
 
 fn execute_startup_from_validated(
     validated: ValidatedAgentConfig,
     controller: &dyn AgentController,
-    controller_verifier: &dyn AgentControllerClient,
     connect_netbird: impl FnOnce(
         &ValidatedAgentConfig,
         &dyn AgentController,
@@ -603,7 +582,7 @@ fn execute_startup_from_validated(
     ) -> Result<NetbirdSession, NetbirdAdapterError>,
 ) -> Result<PlannedStartupState, StartupError> {
     let token =
-        run_startup_token_checks(&validated, controller_verifier).map_err(StartupError::Token)?;
+        load_agent_token(&validated.inner().agent_token_path).map_err(StartupError::Token)?;
     let netbird_session =
         connect_netbird(&validated, controller, &token).map_err(StartupError::Netbird)?;
 
@@ -667,10 +646,7 @@ fn validate_plan_response(
     Ok(response)
 }
 
-fn is_plan_fully_rejected(
-    request: &ProviderPlanRequest,
-    response: &ProviderPlanResponse,
-) -> bool {
+fn is_plan_fully_rejected(request: &ProviderPlanRequest, response: &ProviderPlanResponse) -> bool {
     if !response.assignments.is_empty() || request.providers.is_empty() {
         return false;
     }
@@ -686,7 +662,6 @@ fn is_plan_fully_rejected(
         .iter()
         .all(|provider| rejected.contains(provider.provider_name.as_str()))
 }
-
 
 #[cfg(test)]
 mod tests;

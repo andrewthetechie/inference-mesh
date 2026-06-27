@@ -1,6 +1,8 @@
 llm_router_deploy_dir: /opt/llm-router
 llm_router_repo_url: https://github.com/OWNER/llm-router.git
 llm_router_git_version: main
+llm_router_compose_project_name: central
+llm_router_bootstrap_netbird: false
 llm_router_manage_firewall: true
 llm_router_ssh_port: 22
 
@@ -16,7 +18,7 @@ controller_mesh_bind_addr: 0.0.0.0:9443
 controller_public_base_url: https://cntrl.herrington.network
 controller_oidc_callback_url: https://cntrl.herrington.network/auth/callback
 controller_oidc_issuer_url: https://authentik.example.com/application/o/llm-router/
-controller_litellm_admin_url: http://litellm:4000
+controller_litellm_admin_url: http://127.0.0.1:4000
 controller_netbird_management_url: http://netbird-management:80
 controller_netbird_hostname: llm-router-controller
 controller_sqlite_path: /var/lib/controller/controller.db
@@ -31,6 +33,14 @@ litellm_host_bind_address: 127.0.0.1
 litellm_host_port: 4000
 litellm_postgres_db: litellm
 litellm_postgres_user: litellm
+litellm_public_base_url: https://inference.herrington.network
+litellm_sso_authorization_endpoint: https://authentik.example.com/application/o/authorize/
+litellm_sso_token_endpoint: https://authentik.example.com/application/o/token/
+litellm_sso_userinfo_endpoint: https://authentik.example.com/application/o/userinfo/
+litellm_sso_scope: openid profile email litellm_role
+litellm_sso_user_role_attribute: litellm_role
+litellm_sso_logout_url: https://authentik.example.com/application/o/litellm/end-session/
+litellm_auto_redirect_ui_login_to_sso: true
 
 netbird_domain: nb.herrington.network
 netbird_dashboard_enabled: false
@@ -38,10 +48,11 @@ netbird_dashboard_bind_address: 127.0.0.1
 netbird_dashboard_port: 5000
 netbird_auth_authority: https://authentik.example.com/application/o/netbird/
 netbird_auth_oidc_configuration_endpoint: https://authentik.example.com/application/o/netbird/.well-known/openid-configuration
-netbird_auth_supported_scopes: openid profile email offline_access api
+netbird_auth_supported_scopes: openid profile email offline_access
 netbird_auth_redirect_uri: /auth
 netbird_auth_silent_redirect_uri: /silent-auth
 netbird_auth_pkce_disable_prompt_login: true
+netbird_idp_mgmt_token_endpoint: https://authentik.example.com/application/o/token/
 
 turn_external_host: turn.herrington.network
 turn_port: 3478
@@ -50,14 +61,17 @@ turn_relay_udp_range_end: 65535
 
 vault_litellm_master_key: ""
 vault_litellm_postgres_password: ""
+vault_litellm_sso_client_id: ""
+vault_litellm_sso_client_secret: ""
 vault_controller_oidc_client_id: ""
 vault_controller_oidc_client_secret: ""
 vault_controller_agent_token_pepper: ""
 vault_controller_netbird_management_token: ""
-vault_controller_netbird_setup_key: ""
+vault_controller_netbird_setup_key: "" # NetBird Dashboard > Setup Keys value, not an nbp_ API/personal token.
 vault_netbird_auth_client_id: ""
 vault_netbird_device_auth_client_id: ""
 vault_netbird_idp_mgmt_client_id: ""
 vault_netbird_idp_mgmt_extra_username: ""
 vault_netbird_idp_mgmt_extra_password: ""
+vault_netbird_datastore_encryption_key: "" # generate with: openssl rand -base64 32
 vault_turn_shared_secret: ""

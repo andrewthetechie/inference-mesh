@@ -27,3 +27,14 @@ context/
 node_modules/
 package.json
 package-lock.json
+target/
+libnetbird_embed.dylib
+AUTHENTIK_TOKEN
+NETBIRD_OIDC
+__pycache__
+.venv-ansible
+ansible-authentik-vars.yml
+ansible-authentik-vars.yml.*
+agent.toml
+ansible/inventory.yml
+ansible/group_vars

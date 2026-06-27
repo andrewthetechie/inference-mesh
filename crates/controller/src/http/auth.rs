@@ -11,6 +11,7 @@ use axum::{
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use tracing::warn;
 
 use crate::auth::{
     build_authorization_url, AuthStore, AuthStoreError, Clock, CodeExchanger, IdTokenVerifier,
@@ -54,8 +55,10 @@ struct StartResponse {
 #[serde(tag = "status", rename_all = "snake_case")]
 enum PollResponse {
     Pending,
-  /// On completion, `bearer_token` is the session `polling_handle` for `Authorization: Bearer`.
-    Complete { bearer_token: String },
+    Complete {
+        display_name: String,
+        expires_at: String,
+    },
     Failed,
     Expired,
 }
@@ -134,6 +137,10 @@ async fn callback(
     }
 
     if query.error.is_some() {
+        warn!(
+            oidc_error = query.error.as_deref().unwrap_or("<missing>"),
+            "OIDC provider returned an error during callback"
+        );
         let _ = store.mark_failed(oidc_state, &now);
         return Err(ApiError::bad_request("OIDC provider returned an error"));
     }
@@ -149,7 +156,8 @@ async fn callback(
 
     let token_response = match state.exchanger.exchange_code(code) {
         Ok(response) => response,
-        Err(_) => {
+        Err(err) => {
+            warn!(error = %err, "OIDC code exchange failed");
             let _ = store.mark_failed(oidc_state, &now);
             return Err(ApiError::bad_request("code exchange failed"));
         }
@@ -166,12 +174,7 @@ async fn callback(
         }
     };
 
-    store.complete(
-        oidc_state,
-        &claims.subject,
-        &claims.display_name,
-        &now,
-    )?;
+    store.complete(oidc_state, &claims.subject, &claims.display_name, &now)?;
 
     Ok(success_html().into_response())
 }
@@ -186,23 +189,26 @@ async fn poll(
 
     match store.poll(&polling_handle, &now) {
         PollStatus::Pending => Ok((StatusCode::OK, Json(PollResponse::Pending))),
-        PollStatus::Completed { .. } => Ok((
-            StatusCode::OK,
-            Json(PollResponse::Complete {
-                bearer_token: polling_handle,
-            }),
-        )),
+        PollStatus::Completed {
+            operator_id,
+            expires_at,
+        } => {
+            let operator = store.fetch_operator_by_id(operator_id)?;
+            Ok((
+                StatusCode::OK,
+                Json(PollResponse::Complete {
+                    display_name: operator.display_name,
+                    expires_at,
+                }),
+            ))
+        }
         PollStatus::Failed => Ok((StatusCode::OK, Json(PollResponse::Failed))),
         PollStatus::Expired => Ok((StatusCode::OK, Json(PollResponse::Expired))),
         PollStatus::NotFound => Err(ApiError::not_found("unknown polling handle")),
     }
 }
 
-fn is_session_expired(
-    conn: &Connection,
-    expires_at: &str,
-    now: &str,
-) -> Result<bool, ApiError> {
+fn is_session_expired(conn: &Connection, expires_at: &str, now: &str) -> Result<bool, ApiError> {
     conn.query_row(
         "SELECT julianday(?1) <= julianday(?2)",
         rusqlite::params![expires_at, now],
@@ -315,9 +321,7 @@ mod tests {
 
     impl TokenGenerator for SeqTokenGenerator {
         fn generate(&self) -> String {
-            let n = self
-                .next
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let n = self.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             format!("{}-{}", self.prefix, n)
         }
     }
@@ -451,7 +455,8 @@ mod tests {
         assert_eq!(complete.status(), StatusCode::OK);
         let complete_json = json_body(complete).await;
         assert_eq!(complete_json["status"], "complete");
-        assert_eq!(complete_json["bearer_token"], polling_handle);
+        assert_eq!(complete_json["display_name"], "Alice Smith");
+        assert_eq!(complete_json["expires_at"], "2025-06-01T12:10:00.000Z");
     }
 
     #[tokio::test]

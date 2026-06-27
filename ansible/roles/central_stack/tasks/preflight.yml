@@ -64,19 +64,40 @@
     that:
       - (lookup('vars', item) | string | trim) | length > 0
     fail_msg: "Required secret variable '{{ item }}' is missing or empty."
-  loop: "{{ llm_router_required_secret_vars }}"
+  loop: >-
+    {{
+      llm_router_required_secret_vars
+      | difference((llm_router_bootstrap_skip_secret_vars | default([])) if (llm_router_bootstrap_netbird | bool) else [])
+    }}
   no_log: true
 
-- name: Assert MVP deploys main
+- name: Assert full deployment NetBird credentials
   ansible.builtin.assert:
     that:
-      - llm_router_git_version == 'main'
-    fail_msg: "MVP playbook expects llm_router_git_version=main."
+      - (lookup('vars', item) | string | trim) | length > 0
+    fail_msg: "Required NetBird credential '{{ item }}' is missing or empty."
+  loop: "{{ llm_router_bootstrap_skip_secret_vars }}"
+  when: not (llm_router_bootstrap_netbird | bool)
+  no_log: true
+
+- name: Assert controller NetBird setup key is not an API token
+  ansible.builtin.assert:
+    that:
+      - (vault_controller_netbird_setup_key | string | trim) is match('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+    fail_msg: "vault_controller_netbird_setup_key must be the NetBird Setup Key value from Dashboard > Setup Keys, not an nbp_ API/personal token."
+  when: not (llm_router_bootstrap_netbird | bool)
+
+- name: Assert deploy branch is explicit
+  ansible.builtin.assert:
+    that:
+      - (llm_router_git_version | string | trim) | length > 0
+    fail_msg: "llm_router_git_version must be set explicitly."
 
 - name: Assert public URLs match Caddy domains
   ansible.builtin.assert:
     that:
       - controller_public_base_url == 'https://' ~ caddy_controller_domain
       - controller_oidc_callback_url == 'https://' ~ caddy_controller_domain ~ '/auth/callback'
+      - litellm_public_base_url == 'https://' ~ caddy_litellm_domain
       - netbird_domain | length > 0
-    fail_msg: "Public Controller URLs must match the Caddy controller domain."
+    fail_msg: "Public Controller and LiteLLM URLs must match their Caddy domains."

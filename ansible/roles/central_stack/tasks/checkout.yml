@@ -12,4 +12,52 @@
     dest: "{{ llm_router_deploy_dir }}"
     version: "{{ llm_router_git_version }}"
     update: true
-    force: false
+    force: true
+
+- name: Overlay Central Stack compose from control checkout
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../deploy/central/docker-compose.yml"
+    dest: "{{ llm_router_deploy_dir }}/deploy/central/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Overlay NetBird compose from control checkout
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../deploy/central/compose.netbird.yml"
+    dest: "{{ llm_router_deploy_dir }}/deploy/central/compose.netbird.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Overlay NetBird management template from control checkout
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../deploy/central/netbird/management.json.tmpl"
+    dest: "{{ llm_router_deploy_dir }}/deploy/central/netbird/management.json.tmpl"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Overlay Caddyfile from control checkout
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../deploy/central/Caddyfile"
+    dest: "{{ llm_router_deploy_dir }}/deploy/central/Caddyfile"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Overlay Controller Dockerfile from control checkout
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../deploy/controller/Dockerfile"
+    dest: "{{ llm_router_deploy_dir }}/deploy/controller/Dockerfile"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Overlay Controller OIDC source from control checkout
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../crates/controller/src/auth/oidc.rs"
+    dest: "{{ llm_router_deploy_dir }}/crates/controller/src/auth/oidc.rs"
+    owner: root
+    group: root
+    mode: "0644"

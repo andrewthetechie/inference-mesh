@@ -25,9 +25,11 @@ services:
       NETBIRD_AUTH_CLIENT_ID: ${NETBIRD_AUTH_CLIENT_ID}
       NETBIRD_AUTH_DEVICE_AUTH_CLIENT_ID: ${NETBIRD_AUTH_DEVICE_AUTH_CLIENT_ID}
       NETBIRD_IDP_MGMT_CLIENT_ID: ${NETBIRD_IDP_MGMT_CLIENT_ID}
+      NETBIRD_IDP_MGMT_TOKEN_ENDPOINT: ${NETBIRD_IDP_MGMT_TOKEN_ENDPOINT}
       NETBIRD_IDP_MGMT_EXTRA_USERNAME: ${NETBIRD_IDP_MGMT_EXTRA_USERNAME}
       NETBIRD_IDP_MGMT_EXTRA_PASSWORD: ${NETBIRD_IDP_MGMT_EXTRA_PASSWORD}
-      NETBIRD_AUTH_SUPPORTED_SCOPES: ${NETBIRD_AUTH_SUPPORTED_SCOPES:-openid profile email offline_access api}
+      NETBIRD_DATASTORE_ENCRYPTION_KEY: ${NETBIRD_DATASTORE_ENCRYPTION_KEY}
+      NETBIRD_AUTH_SUPPORTED_SCOPES: ${NETBIRD_AUTH_SUPPORTED_SCOPES:-openid profile email offline_access}
       NETBIRD_AUTH_PKCE_DISABLE_PROMPT_LOGIN: ${NETBIRD_AUTH_PKCE_DISABLE_PROMPT_LOGIN:-true}
       TURN_EXTERNAL_HOST: ${TURN_EXTERNAL_HOST}
       TURN_PORT: ${TURN_PORT:-3478}
@@ -72,7 +74,7 @@ services:
       AUTH_CLIENT_ID: ${NETBIRD_AUTH_CLIENT_ID}
       AUTH_AUTHORITY: ${NETBIRD_AUTH_AUTHORITY}
       USE_AUTH0: "false"
-      AUTH_SUPPORTED_SCOPES: ${NETBIRD_AUTH_SUPPORTED_SCOPES:-openid profile email offline_access api}
+      AUTH_SUPPORTED_SCOPES: ${NETBIRD_AUTH_SUPPORTED_SCOPES:-openid profile email offline_access}
       AUTH_REDIRECT_URI: ${NETBIRD_AUTH_REDIRECT_URI:-/auth}
       AUTH_SILENT_REDIRECT_URI: ${NETBIRD_AUTH_SILENT_REDIRECT_URI:-/silent-auth}
       AUTH_PKCE_DISABLE_PROMPT_LOGIN: ${NETBIRD_AUTH_PKCE_DISABLE_PROMPT_LOGIN:-true}
@@ -104,6 +106,7 @@ services:
 
   netbird-coturn:
     image: coturn/coturn:latest
+    network_mode: host
     volumes:
       - central_netbird_turn_config:/etc/coturn:ro
     command:
@@ -112,12 +115,6 @@ services:
     depends_on:
       netbird-turn-init:
         condition: service_completed_successfully
-    ports:
-      - "${TURN_PORT:-3478}:${TURN_PORT:-3478}/udp"
-      - "${TURN_PORT:-3478}:${TURN_PORT:-3478}/tcp"
-      - "${TURN_RELAY_UDP_RANGE_START:-49152}-${TURN_RELAY_UDP_RANGE_END:-65535}:${TURN_RELAY_UDP_RANGE_START:-49152}-${TURN_RELAY_UDP_RANGE_END:-65535}/udp"
-    networks:
-      - netbird-internal
     restart: unless-stopped
 
 volumes:

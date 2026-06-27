@@ -9,14 +9,14 @@ use clap::{Args, Parser, Subcommand};
 use tracing::error;
 
 use crate::auth::{
-    run_create_agent_token, run_operator_auth, run_revoke_agent_token, AgentTokenClient,
-    AuthClock, BrowserOpener, ConfigLoader, DefaultConfigLoader, SystemBrowserOpener,
-    StdAuthClock, TokenPresenter, StdTokenPresenter,
+    run_create_agent_token, run_operator_auth, run_revoke_agent_token, AgentTokenClient, AuthClock,
+    BrowserOpener, ConfigLoader, DefaultConfigLoader, StdAuthClock, StdTokenPresenter,
+    SystemBrowserOpener, TokenPresenter,
 };
 use crate::config::{load_config, validate_config};
 use crate::controller::default_controller_client;
 use crate::run::{AgentStartRunner, ProductionAgentStartRunner};
-use crate::token::{run_startup_token_checks, AgentControllerClient};
+use crate::token::{load_agent_token, AgentControllerClient};
 
 /// Default path for agent configuration.
 pub const DEFAULT_CONFIG_PATH: &str = "agent.toml";
@@ -203,11 +203,11 @@ fn handle_start_with_runner(
 
 pub(crate) fn handle_start_with_controller(
     validated: crate::config::ValidatedAgentConfig,
-    controller_client: &dyn AgentControllerClient,
+    _controller_client: &dyn AgentControllerClient,
     runner: &dyn AgentStartRunner,
     config_path: &std::path::Path,
 ) -> Result<ExitCode, AgentError> {
-    run_startup_token_checks(&validated, controller_client).map_err(|err| AgentError::TokenCreate {
+    load_agent_token(&validated.inner().agent_token_path).map_err(|err| AgentError::Start {
         message: err.to_string(),
     })?;
     runner.start(config_path).map_err(|err| AgentError::Start {
@@ -241,9 +241,9 @@ pub(crate) fn handle_auth_username_with_deps(
     browser_opener: &dyn BrowserOpener,
     clock: &dyn AuthClock,
 ) -> Result<ExitCode, AgentError> {
-    let config = config_loader.load_validated_config().map_err(|err| {
-        map_auth_config_error(err)
-    })?;
+    let config = config_loader
+        .load_validated_config()
+        .map_err(|err| map_auth_config_error(err))?;
     let controller_client = default_controller_client(&config.inner().controller);
     run_operator_auth(
         &username,
@@ -312,11 +312,11 @@ pub(crate) fn handle_token_revoke_with_deps(
     controller_client: &dyn AgentTokenClient,
     clock: &dyn AuthClock,
 ) -> Result<ExitCode, AgentError> {
-    run_revoke_agent_token(&agent_name, config_loader, controller_client, clock).map_err(|err| {
-        AgentError::TokenRevoke {
+    run_revoke_agent_token(&agent_name, config_loader, controller_client, clock).map_err(
+        |err| AgentError::TokenRevoke {
             message: err.to_string(),
-        }
-    })?;
+        },
+    )?;
     Ok(ExitCode::Success)
 }
 
@@ -538,8 +538,8 @@ management_url = "https://netbird.example.com"
         };
         let result = handle_start_with_runner(args, &runner);
         assert!(!matches!(result, Err(AgentError::NotImplemented { .. })));
-        assert!(result.is_err(), "token verify fails without live controller");
-        assert!(!*runner.invoked.lock().expect("lock"), "runner runs only after token checks");
+        assert_eq!(result, Ok(ExitCode::Success));
+        assert!(*runner.invoked.lock().expect("lock"));
     }
 
     #[test]
@@ -573,9 +573,9 @@ management_url = "https://netbird.example.com"
                 &self,
                 _config_path: &std::path::Path,
             ) -> Result<crate::shutdown::ShutdownExit, StartupThroughShutdownError> {
-                Err(StartupThroughShutdownError::Startup(StartupError::PlanRequestBuild(
-                    "mesh join failed".into(),
-                )))
+                Err(StartupThroughShutdownError::Startup(
+                    StartupError::PlanRequestBuild("mesh join failed".into()),
+                ))
             }
         }
 
@@ -687,14 +687,14 @@ management_url = "https://netbird.example.com"
 
         let result = run_from(["agent", "start", "--config", &config_path]);
         assert!(!matches!(result, Err(AgentError::NotImplemented { .. })));
-        assert!(matches!(result, Err(AgentError::TokenCreate { .. })));
+        assert!(matches!(result, Err(AgentError::Start { .. })));
     }
 
     #[test]
     fn run_auth_username_returns_success_with_mocked_flow() {
         use crate::auth::{
             run_operator_auth_with_presenter, AgentAuthClient, AgentAuthError, AuthClock,
-            AuthPollResponse, AuthPresenter, AuthStartResponse, BrowserOpener, BrowserOpenError,
+            AuthPollResponse, AuthPresenter, AuthStartResponse, BrowserOpenError, BrowserOpener,
             ConfigLoader,
         };
         use crate::config::{validate_config, AgentConfig, ControllerConfig, NetbirdConfig};
